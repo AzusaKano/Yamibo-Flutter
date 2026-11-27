@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../cache/ym_cache_store.dart';
 import '../native_bridge.dart';
 import 'forum_track.dart';
 
@@ -660,12 +661,13 @@ class ForumCollectionStore extends ChangeNotifier {
   void setCredit(String id, String credit) =>
       _replace(id, (c) => c.copyWith(credit: credit.trim()));
 
-  /// 删除合集。只删结构，追帖 / 历史进度一律不动。
+  /// 删除合集。只删结构与本机封面，追帖 / 历史进度一律不动。
   bool deleteCollection(String id) {
     final before = _collections.length;
     _collections.removeWhere((c) => c.id == id);
     _invalid.remove(id);
     if (_collections.length == before) return false;
+    unawaited(YmCache.instance.deleteCollectionCover(id));
     notifyListeners();
     _scheduleSave();
     return true;

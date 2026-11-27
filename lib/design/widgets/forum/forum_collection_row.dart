@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../../data/forum/forum_collection.dart';
@@ -17,12 +19,16 @@ class YmCollectionRow extends StatelessWidget {
     super.key,
     required this.collection,
     required this.summary,
+    this.coverFile,
     this.onTap,
     this.onLongPress,
   });
 
   final Collection collection;
   final CollectionSummary summary;
+
+  /// 本机封面（进过内页拉过才有）。没有就走首字块。
+  final File? coverFile;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -41,7 +47,11 @@ class YmCollectionRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _Cover(letter: name.characters.first, seed: collection.id.hashCode),
+            _Cover(
+              letter: name.characters.first,
+              seed: collection.id.hashCode,
+              file: coverFile,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -118,10 +128,11 @@ class _SummaryLine extends StatelessWidget {
 /// 封面占位块：46×62、8 圆角、品牌淡底 + 名字首字。
 /// 合集没有封面图（coverTid 是帖子 id，不是图），所以这是占位而不是图片。
 class _Cover extends StatelessWidget {
-  const _Cover({required this.letter, required this.seed});
+  const _Cover({required this.letter, required this.seed, this.file});
 
   final String letter;
   final int seed;
+  final File? file;
 
   @override
   Widget build(BuildContext context) {
@@ -135,21 +146,42 @@ class _Cover extends StatelessWidget {
     return Container(
       width: 46,
       height: 62,
-      padding: const EdgeInsets.only(bottom: 6),
-      alignment: Alignment.bottomCenter,
+      padding: file == null ? const EdgeInsets.only(bottom: 6) : EdgeInsets.zero,
+      alignment: file == null ? Alignment.bottomCenter : Alignment.center,
       decoration: BoxDecoration(
         color: pair.$1,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: c.borderWeak),
       ),
-      child: Text(
-        letter,
-        style: TextStyle(
-          fontSize: YmFont.micro11,
-          fontWeight: FontWeight.w700,
-          color: pair.$2,
-        ),
-      ),
+      child: file == null
+          ? Text(
+              letter,
+              style: TextStyle(
+                fontSize: YmFont.micro11,
+                fontWeight: FontWeight.w700,
+                color: pair.$2,
+              ),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: Image.file(
+                file!,
+                width: 44,
+                height: 60,
+                fit: BoxFit.cover,
+                // 图坏了 / 读不出来就回到首字块，不留一个空框。
+                errorBuilder: (_, _, _) => Center(
+                  child: Text(
+                    letter,
+                    style: TextStyle(
+                      fontSize: YmFont.micro11,
+                      fontWeight: FontWeight.w700,
+                      color: pair.$2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

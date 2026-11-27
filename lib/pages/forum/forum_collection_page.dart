@@ -1,6 +1,9 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../../data/forum/forum_collection.dart';
+import '../../data/forum/forum_collection_cover.dart';
 import '../../data/forum/forum_collection_probe.dart';
 import '../../data/forum/forum_track.dart';
 import '../../design/theme.dart';
@@ -43,6 +46,15 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   /// 选择模式：只做「移出合集」。改名 / 排序 / 移动都在批量编辑页。
   bool _selecting = false;
   final Set<String> _selected = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    // 进内页顺手抓一次封面：书架不批量拉图，只读本机已有的。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(refreshCollectionCover(widget.collectionId));
+    });
+  }
 
   Collection? get _collection => ForumCollectionStore.instance.byId(widget.collectionId);
 

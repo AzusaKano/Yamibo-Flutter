@@ -1,10 +1,16 @@
 // 合集界面回归（不联网）：入口随开关出现 / 列表副行 / 内页组头折叠与条目状态。
 // 只断言协议与状态，不碰任何观感数值。
+import 'dart:async' show Completer;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yamibo_flutter/data/app_state.dart';
 import 'package:yamibo_flutter/data/collection_prefs.dart';
+import 'package:yamibo_flutter/data/forum/forum_http.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
@@ -13,6 +19,15 @@ import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
 import 'package:yamibo_flutter/pages/shelf_page.dart';
 
 void main() {
+  setUpAll(() {
+    // 内页进页面会顺手抓一次封面；测试里把站点通道拦掉，空页即「没有首图」，
+    // 不走真网络（真网络会留 pending timer）。
+    ForumHttp.debugHandler = (url) async =>
+        ForumRawResponse(status: 200, body: '');
+  });
+
+  tearDownAll(() => ForumHttp.debugHandler = null);
+
   setUp(() {
     rootTab.value = 0;
     ForumCollectionStore.resetForTest();
@@ -271,5 +286,39 @@ void main() {
     );
     expect(tracks.isTracked('11'), isTrue);
     await drain(tester);
+  });
+
+  testWidgets('封面缩图：宽度按 92 缩、编码成 PNG，解码后尺寸对得上', (tester) async {
+    // 图片解码走的是真实异步（引擎回调），必须放在 runAsync 里，否则永远不完成。
+    await tester.runAsync(() async {
+      // 用原始像素造一张 400×600 的图，不用 PictureRecorder（测试环境没有光栅表面）。
+      const width = 400;
+      const height = 600;
+      final pixels = Uint8List(width * height * 4);
+      for (var i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 0x88;
+        pixels[i + 1] = 0x44;
+        pixels[i + 2] = 0x22;
+        pixels[i + 3] = 0xFF;
+      }
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+        completer.complete,
+      );
+      final image = await completer.future;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+
+      final shrunk = await ymShrinkCover(data!.buffer.asUint8List());
+      expect(shrunk, isNotNull);
+      final size = await ymCoverSizeOf(shrunk!);
+      expect(size, isNotNull);
+      expect(size!.$1, kCollectionCoverWidth);
+      expect(size.$2, 138); // 400×600 等比缩到宽 92
+    });
   });
 }

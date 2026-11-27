@@ -461,6 +461,7 @@ class _ShelfPageState extends State<ShelfPage> {
               YmCollectionRow(
                 collection: c,
                 summary: CollectionSummary.of(c),
+                coverFile: YmCache.instance.peekCollectionCover(c.id),
                 onTap: () => ymPush(
                   context,
                   ForumCollectionPage(collectionId: c.id),
@@ -863,6 +864,7 @@ class _ShelfPageState extends State<ShelfPage> {
               ForumTrackStore.instance,
               ForumCollectionStore.instance,
               YmCollectionPrefs.instance,
+              YmCache.instance,
             ]),
             builder: (context, _) {
               final lib = YmLibrary.instance;

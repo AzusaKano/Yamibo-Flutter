@@ -765,6 +765,55 @@ class YmCache extends ChangeNotifier {
     }
   }
 
+  /* --------------------------- 合集封面 --------------------------- */
+
+  /// 合集封面的相对路径 `covers/collection-<id>.png`。
+  ///
+  /// 与作品封面同一个目录、同一套原子写，单独一条路径是因为合集封面是
+  /// 客户端缩过的 PNG（Flutter 只能编码 PNG），扩展名必须对得上内容。
+  static String? relativeCollectionCoverPathOf(String collectionId) {
+    final id = _safeName(collectionId);
+    if (id.isEmpty) return null;
+    return 'covers/collection-$id.png';
+  }
+
+  /// 合集封面的本机文件；**同步**，与 [peekCoverFile] 同口径。
+  File? peekCollectionCover(String collectionId) {
+    final rel = relativeCollectionCoverPathOf(collectionId);
+    if (rel == null) return null;
+    final file = _fileAt(rel);
+    if (file == null) return null;
+    try {
+      return file.existsSync() ? file : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 落一张合集封面。抓到就通知，书架那一行跟着换图。
+  Future<void> writeCollectionCover(String collectionId, List<int> bytes) async {
+    await _cacheDir();
+    final rel = relativeCollectionCoverPathOf(collectionId);
+    if (rel == null) return;
+    final file = _fileAt(rel);
+    if (file == null) return;
+    try {
+      await _atomicWriteBytes(file, bytes);
+    } catch (_) {
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// 删合集封面与它的 meta（删合集时用）。
+  Future<void> deleteCollectionCover(String collectionId) async {
+    await _deleteRelativeQuietly(relativeCollectionCoverPathOf(collectionId));
+    await _deleteRelativeQuietly(
+      relativeMetaPathOf('collection', collectionId),
+    );
+    notifyListeners();
+  }
+
   /// 写侧：会先把目录解析好（写盘自己会建目录）。
   Future<File?> coverFileOf(String source, String parent) async {
     await _cacheDir();

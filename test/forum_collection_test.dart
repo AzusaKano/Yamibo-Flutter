@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/data/cache/ym_cache_store.dart';
 import 'package:yamibo_flutter/data/forum/collection_edit_rules.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
+import 'package:yamibo_flutter/data/forum/forum_models.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 
@@ -539,6 +542,39 @@ void main() {
       store.removeEntries(c.id, <String>{'1'});
       expect(store.byId(c.id)!.flatEntries.map((e) => e.tid), <String>['2']);
       expect(tracks.isTracked('1'), isTrue);
+    });
+  });
+
+  group('封面', () {
+    test('首图取值：先首楼，首楼没图按楼层往后找，跳掉空串', () {
+      final posts = <ForumPost>[
+        ForumPost(pid: 'b', floor: 2, images: const <String>['/img/2.jpg']),
+        ForumPost(pid: 'a', floor: 1, images: const <String>['', '  ']),
+      ];
+      expect(ymFirstImageUrl(posts), '/img/2.jpg');
+      expect(
+        ymFirstImageUrl(<ForumPost>[
+          ForumPost(pid: 'a', floor: 1, images: const <String>[' /img/1.jpg ']),
+          ForumPost(pid: 'b', floor: 2, images: const <String>['/img/2.jpg']),
+        ]),
+        '/img/1.jpg',
+      );
+      expect(ymFirstImageUrl(const <ForumPost>[]), '');
+    });
+
+    test('封面落盘 / 读回 / 删除', () async {
+      final dir = Directory.systemTemp.createTempSync('ym_collection_cover');
+      YmCache.resetForTest(dir: dir);
+      expect(YmCache.instance.peekCollectionCover('c1'), isNull);
+
+      await YmCache.instance.writeCollectionCover('c1', <int>[1, 2, 3]);
+      expect(YmCache.instance.peekCollectionCover('c1'), isNotNull);
+
+      await YmCache.instance.deleteCollectionCover('c1');
+      expect(YmCache.instance.peekCollectionCover('c1'), isNull);
+
+      YmCache.resetForTest();
+      dir.deleteSync(recursive: true);
     });
   });
 }
