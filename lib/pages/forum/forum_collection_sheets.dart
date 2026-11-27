@@ -311,7 +311,13 @@ String _safeFileName(String name) {
 /// 判重只看名字（剥副本后缀后比较）：同名弹 T21 让用户确认「仍要新建副本」；
 /// 名字不同但内容一样 → 照常导入。**永远新建副本，绝不覆盖。**
 Future<void> showCollectionImportSheet(BuildContext context) async {
-  final controller = TextEditingController();
+  // 预填：剪贴板里已经是合集 JSON 或一串帖子链接时直接填进输入框，
+  // 别的内容不填（避免把无关文本塞进面板）。
+  final pasted = await ymReadClipboardText();
+  if (!context.mounted) return;
+  final controller = TextEditingController(
+    text: _looksLikeImport(pasted) ? pasted.trim() : '',
+  );
   final input = await showYmSheet<String>(
     context,
     builder: (ctx) => StatefulBuilder(
@@ -392,8 +398,17 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
   await showYmAlert(
     context,
     title: '导入完成',
-    content: '新增 1 个合集・${imported.entryCount} 个条目・${invalid.length} 个失效',
+    content: '新增 1 个合集・${imported.entryCount} 个条目・${invalid.length} 个失效'
+        '${YamiboCollectionCodec.legacyDecoded ? '\n\n这份文件的格式比较旧，已按旧版结构导入。' : ''}',
   );
+}
+
+/// 剪贴板内容是否像导入物：以 `{` 开头的 JSON，或至少有一行能认出 tid。
+bool _looksLikeImport(String text) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return false;
+  if (trimmed.startsWith('{')) return true;
+  return const YamiboTidResolver().resolveAll(trimmed).isNotEmpty;
 }
 
 /// 输入解析：先当 JSON，失败再当「一堆链接 / tid」。
@@ -428,20 +443,6 @@ Collection? _decodeImport(String input) {
   );
 }
 
-/* --------------------------- T21 读旧格式提示 --------------------------- */
-
-/// 一次性提示：导入物是 v1 或没有 schema 时，告诉用户按旧格式读进来了。
-Future<void> showLegacyCollectionNotice(BuildContext context) async {
-  if (!YamiboCollectionCodec.legacyDecoded) return;
-  YamiboCollectionCodec.legacyDecoded = false;
-  if (!context.mounted) return;
-  await showYmAlert(
-    context,
-    title: '按旧格式读取',
-    content: '这份文件的格式比较旧，已经按旧版结构导入。',
-  );
-}
-
 /// 仅供测试：把剪贴板内容当输入解析一遍，验证收敛规则。
 @visibleForTesting
 Collection? ymDecodeCollectionImport(String input) => _decodeImport(input);
@@ -449,7 +450,7 @@ Collection? ymDecodeCollectionImport(String input) => _decodeImport(input);
 /// 拼一个小标题用的「合集 · 条数」。给页面顶栏副行兜底用。
 String ymCollectionSubtitle(CollectionSummary summary) => summary.subtitle;
 
-/// 让 `services` 的剪贴板能力在本文件里可用（导入面板旁边给一个「粘贴」快捷动作）。
+/// 读剪贴板纯文本。导入面板打开时用它预填。
 Future<String> ymReadClipboardText() async {
   final data = await Clipboard.getData(Clipboard.kTextPlain);
   return data?.text ?? '';

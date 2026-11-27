@@ -421,12 +421,15 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
 
   Widget _body(Collection collection, CollectionSummary summary) {
     final c = YmScope.of(context).colors;
-    final flat = collection.flatEntries;
+    // 渲染前先过排序策略：本期是 manual（保序），换成按话序时只改这一行，
+    // 序号跟着 view 的数组顺序走。
+    final view = const ManualCollectionOrder().apply(collection);
+    final flat = view.flatEntries;
     final blocks = <Widget>[];
 
     var first = true;
-    for (final group in collection.groups) {
-      final collapsed = collection.isCollapsed(group.id);
+    for (final group in view.groups) {
+      final collapsed = view.isCollapsed(group.id);
       // 组与组之间 14；顶栏到首块也由列表的 14 顶距承担。
       if (!first) blocks.add(const SizedBox(height: 14));
       first = false;
@@ -439,10 +442,10 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
               count: group.entries.length,
               collapsed: collapsed,
               onTap: () => ForumCollectionStore.instance.toggleGroupCollapsed(
-                collection.id,
+                view.id,
                 group.id,
               ),
-              onEditor: () => _groupMenu(rowCtx, collection, group),
+              onEditor: () => _groupMenu(rowCtx, view, group),
             ),
           ),
         );
@@ -466,10 +469,10 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                         : summary.stateText(entry.tid),
                     onTap: () => ymPush(context, ForumThreadPage(tid: entry.tid)),
                     onLongPress: () =>
-                        _entryMenu(rowCtx, collection, group, entry),
+                        _entryMenu(rowCtx, view, group, entry),
                     onRemove: state == CollectionEntryState.invalid
                         ? () => _removeEntry(
-                              collection,
+                              view,
                               entry,
                               summary.displayName(entry),
                             )
@@ -485,11 +488,11 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     return ListView(
       padding: const EdgeInsets.only(top: 14, bottom: 10),
       children: [
-        if (collection.intro.isNotEmpty)
+        if (view.intro.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
             child: Text(
-              collection.intro,
+              view.intro,
               style: TextStyle(
                 fontSize: YmFont.small12,
                 height: 1.65,

@@ -38,7 +38,9 @@ void main() {
           onThemeChanged: (_) {},
           child: child ?? const SizedBox.shrink(),
         ),
-        home: page,
+        // 书架页在真机上挂在 Scaffold 的 body 里，页面自己不是 Scaffold；
+        // 搜索态的输入框也需要 Material 祖先。
+        home: Scaffold(body: page),
       ),
     );
     await tester.pumpAndSettle();
@@ -149,6 +151,42 @@ void main() {
     final c = ForumCollectionStore.instance.createCollection(name: '甲');
     await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
     expect(find.text('这个合集还没有条目'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('只读过楼层的条目显示「已读」，不写「未读」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '21', title: '普通帖');
+    // 普通帖子页写的是楼层进度，readerPercent 一直是 0
+    tracks.recordRead(tid: '21', pid: 'p9', floor: 128, page: 7, totalPages: 12);
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('已读'), findsOneWidget);
+    expect(find.text('未读'), findsNothing);
+    await drain(tester);
+  });
+
+  testWidgets('合集 tab 的搜索按合集名与简介筛，副行报「找到 N 个」', (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    final store = ForumCollectionStore.instance;
+    store.createCollection(name: '若能成为你');
+    store.createCollection(name: '短篇集 · ろここ');
+
+    await pumpPage(tester, const ShelfPage());
+    await tester.tap(find.text('合集'));
+    await tester.pumpAndSettle();
+    expect(find.text('短篇集 · ろここ'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '若能');
+    await tester.pumpAndSettle();
+
+    expect(find.text('若能成为你'), findsOneWidget);
+    expect(find.text('短篇集 · ろここ'), findsNothing);
+    expect(find.text('找到 1 个'), findsOneWidget);
     await drain(tester);
   });
 

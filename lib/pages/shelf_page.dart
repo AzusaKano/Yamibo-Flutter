@@ -429,18 +429,27 @@ class _ShelfPageState extends State<ShelfPage> {
     showYmToast(context, '已新建');
   }
 
-  Widget _collectionBody(BuildContext context, ForumCollectionStore store) {
-    final items = store.collections;
+  Widget _collectionBody(
+    BuildContext context,
+    ForumCollectionStore store,
+    List<Collection> items,
+  ) {
     if (items.isEmpty) {
+      // 一个合集都没有 → 引导态；有合集但被关键词筛没了 → 一句空结果。
+      if (store.collections.isEmpty) {
+        return ListView(
+          children: [
+            YmStateView(
+              title: '还没有合集',
+              desc: '合集是你自己编的一串帖子。用上面的 ＋ 新建或导入，也可以在帖子页加进来。',
+              actionLabel: '去看看帖子',
+              onAction: () => rootTab.value = 3,
+            ),
+          ],
+        );
+      }
       return ListView(
-        children: [
-          YmStateView(
-            title: '还没有合集',
-            desc: '合集是你自己编的一串帖子。用上面的 ＋ 新建或导入，也可以在帖子页加进来。',
-            actionLabel: '去看看帖子',
-            onAction: () => rootTab.value = 3,
-          ),
-        ],
+        children: const [YmStateView(title: '没有匹配的内容')],
       );
     }
     return ListView(
@@ -890,7 +899,9 @@ class _ShelfPageState extends State<ShelfPage> {
                       : '${rawTracked.length} 条';
                 }
                 if (_tab == _tabCollection) {
-                  return '${collections.length} 个';
+                  return keyword.trim().isEmpty
+                      ? '${collections.length} 个'
+                      : '找到 ${ymFilterCollections(collections, keyword: keyword).length} 个';
                 }
                 return onlineSub;
               }
@@ -940,6 +951,10 @@ class _ShelfPageState extends State<ShelfPage> {
                                     ? _collectionBody(
                                         context,
                                         ForumCollectionStore.instance,
+                                        ymFilterCollections(
+                                          collections,
+                                          keyword: keyword,
+                                        ),
                                       )
                                     : _onlineBody(context))),
                       ),
@@ -1012,6 +1027,16 @@ List<YmShelfEntry> ymFilterShelf(
         if ((kind.isEmpty || e.kind == kind) &&
             ymShelfHit(keyword, [e.title, e.author]))
           e,
+    ];
+
+/// 合集 = 合集名 + 简介。
+List<Collection> ymFilterCollections(
+  List<Collection> items, {
+  String keyword = '',
+}) =>
+    [
+      for (final c in items)
+        if (ymShelfHit(keyword, [c.name, c.intro])) c,
     ];
 
 /// 在线书签 = 章节名 + 作品名 + 作者。

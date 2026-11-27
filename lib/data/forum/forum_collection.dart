@@ -266,8 +266,11 @@ class CollectionRef {
 
 /// 排序策略。本期只实现 [ManualCollectionOrder]（序号即数组顺序）；
 /// 预留按标题话序、先组后序，换策略不改数据。
+///
+/// 与方案文里的 `void apply(Collection)` 差在返回值：合集模型是不可变的，
+/// 原地排序做不到，只能返回排好的新集合。渲染端调用点已经按这个签名接好。
 abstract class CollectionOrderStrategy {
-  void apply(Collection collection);
+  Collection apply(Collection collection);
 }
 
 /// 序列化。v1 / v2 双读，只写 v2；[Collection] 的 `ext` 字段保留给 v3。
@@ -286,7 +289,7 @@ class ManualCollectionOrder implements CollectionOrderStrategy {
   const ManualCollectionOrder();
 
   @override
-  void apply(Collection collection) {}
+  Collection apply(Collection collection) => collection;
 }
 
 /// 本期唯一的 codec 实现。
@@ -871,7 +874,7 @@ class ForumCollectionStore extends ChangeNotifier {
 /* ------------------------------ 展示口径 ------------------------------ */
 
 /// 条目在合集里的阅读状态。
-enum CollectionEntryState { unread, reading, finished, invalid }
+enum CollectionEntryState { unread, reading, read, finished, invalid }
 
 /// 合集 / 条目的展示用汇总：文案口径集中在这里，界面不自己拼。
 ///
@@ -918,7 +921,11 @@ class CollectionSummary {
       final percent = _percentOf(record);
       states[entry.tid] = percent >= 1.0
           ? CollectionEntryState.finished
-          : (percent > 0 ? CollectionEntryState.reading : CollectionEntryState.unread);
+          : (percent > 0
+              ? CollectionEntryState.reading
+              : (_hasFloorProgress(record)
+                  ? CollectionEntryState.read
+                  : CollectionEntryState.unread));
       final at = record?.lastReadAt ?? 0;
       if (at > lastAt) {
         lastAt = at;
@@ -936,6 +943,13 @@ class CollectionSummary {
       states: states,
     );
   }
+
+  /// 普通帖子页读过（只有楼层进度，没有章百分比）。
+  /// 合集的条目状态不能只看 [ForumTrackRecord.readerPercent]：
+  /// 从合集点进普通帖子写的是 lastFloor / lastPage，章百分比一直是 0，
+  /// 那样会一边显示「读到 X」一边显示「未读」。
+  static bool _hasFloorProgress(ForumTrackRecord? record) =>
+      record != null && (record.lastFloor > 0 || record.lastPage > 0);
 
   static double _percentOf(ForumTrackRecord? record) {
     if (record == null) return 0;
@@ -980,6 +994,9 @@ class CollectionSummary {
         final record = ForumTrackStore.instance.recordOf(tid);
         final percent = (_percentOf(record) * 100).floor();
         return '读到 ${percent.clamp(1, 99)}%';
+      case CollectionEntryState.read:
+        // 只有楼层进度、拿不到百分比：不编数字，也不写「未读」。
+        return '已读';
       case CollectionEntryState.unread:
         return '未读';
     }
