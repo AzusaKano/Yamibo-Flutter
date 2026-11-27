@@ -1,0 +1,499 @@
+import 'package:flutter/material.dart';
+
+import '../../data/forum/forum_collection.dart';
+import '../../data/forum/forum_collection_probe.dart';
+import '../../data/forum/forum_track.dart';
+import '../../design/theme.dart';
+import '../../design/tokens.dart';
+import '../../design/widgets/forum/forum_collection_row.dart';
+import '../../design/widgets/lists.dart' show YmCardList;
+import '../../design/widgets/menu.dart';
+import '../../design/widgets/sheet.dart';
+import '../../design/widgets/state_view.dart';
+import '../../design/widgets/toast.dart';
+import '../../design/widgets/top_bar.dart';
+import '../routes.dart' show ymPush;
+import 'forum_collection_sheets.dart';
+import 'forum_thread_page.dart' show ForumThreadPage;
+
+/// 合集内页：组头（可折叠）+ 条目行，序号是合集内全局顺序。
+///
+/// 进度全部来自 [ForumTrackStore]（`readerToc*`），本页不存第二套进度。
+/// 失效条目灰显保留、可单独移除，判定见 [probeCollectionTid]；
+/// 进内页**不自动联网**，只有导入时的批量核对与行上的「重试」会发探测请求。
+class ForumCollectionPage extends StatefulWidget {
+  const ForumCollectionPage({super.key, required this.collectionId});
+
+  final String collectionId;
+
+  @override
+  State<ForumCollectionPage> createState() => _ForumCollectionPageState();
+}
+
+class _ForumCollectionPageState extends State<ForumCollectionPage> {
+  final GlobalKey _menuKey = GlobalKey();
+  bool _menuOpen = false;
+
+  /// 正在重试的条目（防连点）。
+  final Set<String> _retrying = <String>{};
+
+  Collection? get _collection => ForumCollectionStore.instance.byId(widget.collectionId);
+
+  /* ------------------------------ 顶栏菜单 ------------------------------ */
+
+  Future<void> _openMenu() async {
+    final collection = _collection;
+    if (collection == null || _menuOpen || !mounted) return;
+    setState(() => _menuOpen = true);
+    final box = _menuKey.currentContext?.findRenderObject();
+    final screen = MediaQuery.sizeOf(context);
+    double? top;
+    double? right;
+    if (box is RenderBox && box.attached) {
+      final pos = box.localToGlobal(Offset.zero);
+      top = pos.dy + box.size.height + 4;
+      right = screen.width - pos.dx - box.size.width;
+    }
+    await showYmMenu(
+      context,
+      placement: YmMenuPlacement(
+        top: top ?? screen.height * 0.12,
+        right: right ?? 14,
+        origin: YmMenuOrigin.topRight,
+      ),
+      sections: [
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '改合集名',
+              onTap: () => _renameCollection(collection),
+            ),
+            YmMenuItemData(
+              label: '改简介',
+              onTap: () => _editIntro(collection),
+            ),
+            YmMenuItemData(
+              label: '新建分组',
+              onTap: () => _newGroup(collection),
+            ),
+          ],
+        ),
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '导出为文件',
+              onTap: () => exportCollection(context, collection),
+            ),
+            YmMenuItemData(
+              label: '删除合集',
+              danger: true,
+              onTap: () => _deleteCollection(collection),
+            ),
+          ],
+        ),
+      ],
+      semanticLabel: '合集操作',
+    );
+    if (mounted) setState(() => _menuOpen = false);
+  }
+
+  Future<void> _renameCollection(Collection collection) async {
+    final name = await showCollectionNameSheet(
+      context,
+      title: '改合集名',
+      initial: collection.name,
+      confirmText: '保存',
+      hint: '合集名',
+    );
+    if (name == null) return;
+    ForumCollectionStore.instance.rename(collection.id, name);
+  }
+
+  Future<void> _editIntro(Collection collection) async {
+    final intro = await showCollectionNameSheet(
+      context,
+      title: '改简介',
+      initial: collection.intro,
+      confirmText: '保存',
+      hint: '一句说明（可留空）',
+      maxLines: 3,
+    );
+    if (intro == null) return;
+    ForumCollectionStore.instance.setIntro(collection.id, intro);
+  }
+
+  Future<void> _newGroup(Collection collection) async {
+    final name = await showCollectionNameSheet(
+      context,
+      title: '新建分组',
+      confirmText: '新建',
+      hint: '分组名，如「正篇」「番外」',
+    );
+    if (name == null || name.isEmpty) return;
+    ForumCollectionStore.instance.addGroup(collection.id, name);
+  }
+
+  Future<void> _deleteCollection(Collection collection) async {
+    final ok = await showYmConfirm(
+      context,
+      title: '删除合集',
+      content: '「${collection.name.isEmpty ? '未命名合集' : collection.name}」会从书架移除，'
+          '条目与进度不会被删（原帖的阅读记录还在）。',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (ok != true || !mounted) return;
+    ForumCollectionStore.instance.deleteCollection(collection.id);
+    Navigator.of(context).maybePop();
+  }
+
+  /* ------------------------------ 条目菜单 ------------------------------ */
+
+  Future<void> _entryMenu(
+    BuildContext rowContext,
+    Collection collection,
+    CollectionGroup group,
+    CollectionEntry entry,
+  ) async {
+    final index = collection.flatEntries.indexWhere((e) => e.tid == entry.tid) + 1;
+    final others = collection.groups.where((g) => g.id != group.id).toList();
+    final box = rowContext.findRenderObject();
+    final screen = MediaQuery.sizeOf(context);
+    var top = screen.height * 0.3;
+    if (box is RenderBox && box.attached) {
+      final pos = box.localToGlobal(Offset.zero);
+      top = pos.dy.clamp(YmMenuMetrics.dotsHit, screen.height * 0.6);
+    }
+    final summary = CollectionSummary.of(collection);
+    final title = summary.displayName(entry);
+
+    await showYmMenu(
+      context,
+      placement: YmMenuPlacement(
+        top: top,
+        right: 14,
+        origin: YmMenuOrigin.topRight,
+      ),
+      sections: [
+        YmMenuSection(
+          label: '$title · 第 ${index.toString().padLeft(2, '0')} 条',
+          items: [
+            YmMenuItemData(label: '改条目名', onTap: () => _renameEntry(collection, entry, title)),
+            YmMenuItemData(
+              label: '上移一位',
+              enabled: _canNudge(collection, entry, -1),
+              onTap: () => ForumCollectionStore.instance.nudgeEntry(
+                collection.id,
+                entry.tid,
+                -1,
+              ),
+            ),
+            YmMenuItemData(
+              label: '下移一位',
+              enabled: _canNudge(collection, entry, 1),
+              onTap: () => ForumCollectionStore.instance.nudgeEntry(
+                collection.id,
+                entry.tid,
+                1,
+              ),
+            ),
+            for (final g in others)
+              YmMenuItemData(
+                label: '移动到「${g.name.isEmpty ? '未分组' : g.name}」末尾',
+                onTap: () => ForumCollectionStore.instance.moveEntry(
+                  collectionId: collection.id,
+                  tid: entry.tid,
+                  toGroupId: g.id,
+                ),
+              ),
+            if (summary.stateOf(entry.tid) == CollectionEntryState.invalid)
+              YmMenuItemData(
+                label: '重试打开',
+                description: '再打一次这个帖子，能打开就恢复正常',
+                onTap: () => _retry(collection, entry.tid),
+              ),
+          ],
+          separatorAfter: true,
+        ),
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '从合集移除',
+              danger: true,
+              onTap: () => _removeEntry(collection, entry, title),
+            ),
+          ],
+        ),
+      ],
+      semanticLabel: '条目操作',
+    );
+  }
+
+  bool _canNudge(Collection collection, CollectionEntry entry, int delta) {
+    for (final g in collection.groups) {
+      final index = g.entries.indexWhere((e) => e.tid == entry.tid);
+      if (index < 0) continue;
+      final next = index + delta;
+      return next >= 0 && next < g.entries.length;
+    }
+    return false;
+  }
+
+  Future<void> _renameEntry(
+    Collection collection,
+    CollectionEntry entry,
+    String current,
+  ) async {
+    final name = await showCollectionNameSheet(
+      context,
+      title: '改条目名',
+      initial: entry.title.isEmpty ? current : entry.title,
+      confirmText: '保存',
+      hint: '条目名',
+    );
+    if (name == null) return;
+    ForumCollectionStore.instance.renameEntry(collection.id, entry.tid, name);
+  }
+
+  Future<void> _removeEntry(
+    Collection collection,
+    CollectionEntry entry,
+    String title,
+  ) async {
+    final ok = await showYmConfirm(
+      context,
+      title: '从合集移除',
+      content: '「$title」会从这个合集里移除，原帖与阅读进度不受影响。',
+      confirmText: '移除',
+      danger: true,
+    );
+    if (ok != true) return;
+    ForumCollectionStore.instance.removeEntry(collection.id, entry.tid);
+  }
+
+  /* ------------------------------ 组菜单 ------------------------------ */
+
+  Future<void> _groupMenu(
+    BuildContext rowContext,
+    Collection collection,
+    CollectionGroup group,
+  ) async {
+    final box = rowContext.findRenderObject();
+    final screen = MediaQuery.sizeOf(context);
+    var top = screen.height * 0.3;
+    if (box is RenderBox && box.attached) {
+      final pos = box.localToGlobal(Offset.zero);
+      top = pos.dy.clamp(YmMenuMetrics.dotsHit, screen.height * 0.6);
+    }
+    await showYmMenu(
+      context,
+      placement: YmMenuPlacement(top: top, right: 14, origin: YmMenuOrigin.topRight),
+      sections: [
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '改组名',
+              onTap: () => _renameGroup(collection, group),
+            ),
+          ],
+          separatorAfter: true,
+        ),
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '删除分组',
+              description: '会连组内 ${group.entries.length} 条一起删',
+              danger: true,
+              onTap: () => _deleteGroup(collection, group),
+            ),
+          ],
+        ),
+      ],
+      semanticLabel: '分组操作',
+    );
+  }
+
+  Future<void> _renameGroup(Collection collection, CollectionGroup group) async {
+    final name = await showCollectionNameSheet(
+      context,
+      title: '改组名',
+      initial: group.name,
+      confirmText: '保存',
+      hint: '分组名',
+    );
+    if (name == null) return;
+    ForumCollectionStore.instance.renameGroup(collection.id, group.id, name);
+  }
+
+  Future<void> _deleteGroup(Collection collection, CollectionGroup group) async {
+    final count = group.entries.length;
+    final ok = await showYmConfirm(
+      context,
+      title: '删除分组',
+      content: count == 0
+          ? '「${group.name.isEmpty ? '未分组' : group.name}」是空分组，删除不影响任何条目。'
+          : '「${group.name.isEmpty ? '未分组' : group.name}」里的 $count 条会一起删掉，'
+              '原帖与阅读进度不受影响。',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (ok != true) return;
+    ForumCollectionStore.instance.deleteGroup(collection.id, group.id);
+  }
+
+  /* ------------------------------ 失效重试 ------------------------------ */
+
+  Future<void> _retry(Collection collection, String tid) async {
+    if (_retrying.contains(tid)) return;
+    setState(() => _retrying.add(tid));
+    final result = await probeCollectionTid(tid);
+    if (!mounted) return;
+    setState(() => _retrying.remove(tid));
+    switch (result.status) {
+      case CollectionProbeStatus.valid:
+        ForumCollectionStore.instance.setInvalid(collection.id, tid, false);
+        if (result.title.isNotEmpty) {
+          ForumCollectionStore.instance.renameEntry(collection.id, tid, result.title);
+        }
+        showYmToast(context, '这条能打开了');
+      case CollectionProbeStatus.invalid:
+        showYmToast(context, result.message.isEmpty ? '还是打不开' : result.message);
+      case CollectionProbeStatus.unknown:
+        showYmToast(context, '网络没能连上，稍后再试');
+    }
+  }
+
+  /* ------------------------------ 渲染 ------------------------------ */
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: AnimatedBuilder(
+        animation: Listenable.merge([
+          ForumCollectionStore.instance,
+          ForumTrackStore.instance,
+        ]),
+        builder: (context, _) {
+          final collection = _collection;
+          if (collection == null) {
+            return Column(
+              children: [
+                YmTopBar(leading: const YmBackButton(), title: '合集'),
+                Expanded(
+                  child: ListView(
+                    children: const [YmStateView(title: '这个合集已经不在了')],
+                  ),
+                ),
+              ],
+            );
+          }
+          final summary = CollectionSummary.of(collection);
+          return Column(
+            children: [
+              YmTopBar(
+                leading: const YmBackButton(),
+                title: collection.name.isEmpty ? '未命名合集' : collection.name,
+                subtitle: summary.subtitle,
+                trailing: YmMenuIconTrigger(
+                  key: _menuKey,
+                  isOpen: _menuOpen,
+                  onTap: _openMenu,
+                ),
+              ),
+              Expanded(
+                child: collection.entryCount == 0
+                    ? ListView(
+                        children: const [
+                          YmStateView(
+                            title: '这个合集还没有条目',
+                            desc: '在帖子页点「加入合集」，就会收进来',
+                          ),
+                        ],
+                      )
+                    : _body(collection, summary),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _body(Collection collection, CollectionSummary summary) {
+    final c = YmScope.of(context).colors;
+    final flat = collection.flatEntries;
+    final rows = <Widget>[];
+
+    for (final group in collection.groups) {
+      final collapsed = collection.isCollapsed(group.id);
+      if (!group.isUnnamed) {
+        rows.add(
+          Builder(
+            builder: (rowCtx) => YmCollectionGroupRow(
+              name: group.name,
+              count: group.entries.length,
+              collapsed: collapsed,
+              onTap: () => ForumCollectionStore.instance.toggleGroupCollapsed(
+                collection.id,
+                group.id,
+              ),
+              onEditor: () => _groupMenu(rowCtx, collection, group),
+            ),
+          ),
+        );
+      }
+      if (collapsed) continue;
+      for (final entry in group.entries) {
+        final index = flat.indexWhere((e) => e.tid == entry.tid) + 1;
+        final state = summary.stateOf(entry.tid);
+        rows.add(
+          Builder(
+            builder: (rowCtx) => YmCollectionEntryRow(
+              index: index,
+              title: summary.displayName(entry),
+              state: state,
+              stateText: _retrying.contains(entry.tid)
+                  ? '正在重试…'
+                  : summary.stateText(entry.tid),
+              onTap: () => ymPush(context, ForumThreadPage(tid: entry.tid)),
+              onLongPress: () => _entryMenu(rowCtx, collection, group, entry),
+              onRemove: state == CollectionEntryState.invalid
+                  ? () => _removeEntry(
+                        collection,
+                        entry,
+                        summary.displayName(entry),
+                      )
+                  : null,
+            ),
+          ),
+        );
+      }
+    }
+
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 10),
+      children: [
+        if (collection.intro.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            child: Text(
+              collection.intro,
+              style: TextStyle(
+                fontSize: YmFont.small12,
+                height: 1.65,
+                color: c.text2,
+              ),
+            ),
+          ),
+        YmCardList(children: rows),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+          child: Text(
+            '长按条目可改名 / 调整顺序 / 移动到其他分组；右上角是合集级操作。',
+            style: TextStyle(fontSize: YmFont.micro11, height: 1.6, color: c.text3),
+          ),
+        ),
+      ],
+    );
+  }
+}
