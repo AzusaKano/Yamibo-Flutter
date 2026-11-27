@@ -7,7 +7,8 @@ import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/glyph.dart';
 import '../../design/widgets/menu.dart';
-import '../../design/widgets/selection.dart' show YmTopBarAction;
+import '../../design/widgets/selection.dart'
+    show YmSelectionCheck, YmTopBarAction;
 import '../../design/widgets/sheet.dart' show showYmConfirm;
 import '../../design/widgets/top_bar.dart';
 import 'forum_collection_sheets.dart';
@@ -425,14 +426,11 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
               height: 32,
               child: Center(
                 child: AnimatedRotation(
-                  turns: g.collapsed ? -0.25 : 0,
+                  // 与搜索页「类别」那枚展开钮同一件：收起朝下，展开翻 π 朝上。
+                  turns: g.collapsed ? 0 : 0.5,
                   duration: YmMotion.chevron,
                   curve: Curves.easeOut,
-                  child: YmGlyph(
-                    kind: YmGlyphKind.caretDown,
-                    size: 10,
-                    color: c.text3,
-                  ),
+                  child: YmGlyph.lineExpandChevron(color: c.text2),
                 ),
               ),
             ),
@@ -607,7 +605,9 @@ class _EntryDraft {
   void dispose() => title.dispose();
 }
 
-/// 选中圈：未选 = 空圈；选中 = 品牌实心 + 勾；部分选中 = 品牌描边 + 短横。
+/// 勾选圈：直接用工程的 [YmSelectionCheck]（书架多选那一枚），
+/// 外面只包一层热区与语义。部分选中没有专门图形，按未选显示，
+/// 点一下 = 全选本组。
 class _SelDot extends StatelessWidget {
   const _SelDot({
     required this.selected,
@@ -623,43 +623,18 @@ class _SelDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = YmScope.of(context).colors;
     return Semantics(
       button: true,
       label: semanticLabel,
       selected: selected,
       child: GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: YmLayout.hitMin,
-        height: YmLayout.hitMin,
-        child: Center(
-          child: Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: selected ? c.brand : (partial ? c.brandTint : Colors.transparent),
-              border: Border.all(
-                color: selected ? c.brand : c.text3,
-                width: selected ? 0 : 1.5,
-              ),
-            ),
-            child: selected
-                ? Icon(Icons.check, size: 14, color: Colors.white)
-                : (partial
-                    ? Center(
-                        child: Container(
-                          width: 8,
-                          height: 2,
-                          color: c.brand,
-                        ),
-                      )
-                    : null),
-          ),
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: YmLayout.hitMin,
+          height: YmLayout.hitMin,
+          child: Center(child: YmSelectionCheck(selected: selected)),
         ),
-      ),
       ),
     );
   }

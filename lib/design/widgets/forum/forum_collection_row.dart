@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../data/forum/forum_collection.dart';
 import '../../pressable.dart';
+import '../selection.dart' show YmSelectMetrics, YmSelectionCheck;
 import '../../theme.dart';
 import '../../tokens.dart';
 import '../glyph.dart';
@@ -188,10 +189,11 @@ class YmCollectionGroupRow extends StatelessWidget {
         child: Row(
           children: [
             AnimatedRotation(
-              turns: collapsed ? -0.25 : 0,
+              // 与搜索页「类别」那枚展开钮同一件：收起朝下，展开翻 π 朝上。
+              turns: collapsed ? 0 : 0.5,
               duration: YmMotion.chevron,
               curve: Curves.easeOut,
-              child: YmGlyph(kind: YmGlyphKind.caretDown, size: 10, color: c.text3),
+              child: YmGlyph.lineExpandChevron(color: c.text2),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -267,7 +269,12 @@ class YmCollectionEntryRow extends StatelessWidget {
         child: Row(
           children: [
             if (selectionMode) ...[
-              _MarkDot(selected: selected, onTap: onTap),
+              SizedBox(
+                height: YmSelectMetrics.checkSlot,
+                child: Center(
+                  child: YmSelectionCheck(selected: selected),
+                ),
+              ),
               const SizedBox(width: 10),
             ],
             SizedBox(
@@ -336,36 +343,6 @@ class YmCollectionEntryRow extends StatelessWidget {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 选择模式的行首勾选圈（与批量编辑页的样式同族）。
-class _MarkDot extends StatelessWidget {
-  const _MarkDot({required this.selected, this.onTap});
-
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = YmScope.of(context).colors;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: 22,
-        height: 22,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: selected ? c.brand : Colors.transparent,
-          border: Border.all(
-            color: selected ? c.brand : c.text3,
-            width: selected ? 0 : 1.5,
-          ),
-        ),
-        child: selected ? Icon(Icons.check, size: 14, color: Colors.white) : null,
       ),
     );
   }
