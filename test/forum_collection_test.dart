@@ -1,0 +1,435 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection.dart';
+import 'package:yamibo_flutter/data/forum/forum_track.dart';
+
+/// 合集数据面回归：落盘往返 / 副本命名 / 判重 / tid 收敛 / codec 双读 / 文案口径。
+/// 进度一律来自 [ForumTrackStore]，合集自己不存第二套进度。
+void main() {
+  late Directory tempDir;
+  late File saveFile;
+
+  setUp(() {
+    tempDir = Directory.systemTemp.createTempSync('ym_forum_collection_test');
+    saveFile =
+        File('${tempDir.path}${Platform.pathSeparator}ym_forum_collections.json');
+    ForumCollectionStore.resetForTest(file: saveFile);
+    ForumTrackStore.resetForTest();
+  });
+
+  tearDown(() {
+    ForumCollectionStore.resetForTest();
+    ForumTrackStore.resetForTest();
+    tempDir.deleteSync(recursive: true);
+  });
+
+  group('结构', () {
+    test('新建合集自带一个无名组，组名空串不当作组头', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection();
+      expect(c.groups.length, 1);
+      expect(c.groups.first.isUnnamed, isTrue);
+      expect(c.entryCount, 0);
+    });
+
+    test('重复加入同一 tid 返回 false 且不落第二条', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      expect(
+        store.addEntry(collectionId: c.id, tid: '579451', title: '第1话'),
+        isTrue,
+      );
+      expect(
+        store.addEntry(collectionId: c.id, tid: '579451', title: '第1话'),
+        isFalse,
+      );
+      expect(store.byId(c.id)!.entryCount, 1);
+    });
+
+    test('跨组移动后序号按全局顺序重排，且与数组顺序一致', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g2 = store.addGroup(c.id, '番外')!;
+      for (var i = 1; i <= 3; i++) {
+        store.addEntry(collectionId: c.id, tid: '57945$i', title: '第$i话');
+      }
+      store.moveEntry(
+        collectionId: c.id,
+        tid: '579451',
+        toGroupId: g2,
+        toIndex: 0,
+      );
+      final flat = store.byId(c.id)!.flatEntries.map((e) => e.tid).toList();
+      expect(flat, <String>['579452', '579453', '579451']);
+      // 序号 = 数组下标 + 1
+      expect(flat.indexOf('579451') + 1, 3);
+    });
+
+    test('同组上移在边界处不动，不跨组', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '1');
+      store.addEntry(collectionId: c.id, tid: '2');
+      expect(store.nudgeEntry(c.id, '1', -1), isFalse);
+      expect(store.nudgeEntry(c.id, '2', 1), isFalse);
+      expect(store.nudgeEntry(c.id, '2', -1), isTrue);
+      expect(store.byId(c.id)!.flatEntries.map((e) => e.tid), <String>['2', '1']);
+    });
+
+    test('折叠状态随合集持久化', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g = store.addGroup(c.id, '正篇')!;
+      store.toggleGroupCollapsed(c.id, g);
+      expect(store.byId(c.id)!.isCollapsed(g), isTrue);
+      await ForumCollectionStore.saveNow();
+
+      ForumCollectionStore.resetForTest(file: saveFile);
+      await ForumCollectionStore.load();
+      expect(ForumCollectionStore.instance.byId(c.id)!.isCollapsed(g), isTrue);
+    });
+
+    test('删组合集删光后留一个无名组，不会留在零组的空壳状态', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g1 = store.byId(c.id)!.groups.first.id;
+      final g2 = store.addGroup(c.id, '番外')!;
+      store.deleteGroup(c.id, g1);
+      store.deleteGroup(c.id, g2);
+      expect(store.byId(c.id)!.groups.length, 1);
+      expect(store.byId(c.id)!.groups.first.isUnnamed, isTrue);
+    });
+  });
+
+  group('落盘', () {
+    test('往返：结构、来源、折叠、条目名原样读回', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '若能成为你', intro: 'ろここ');
+      store.addEntry(collectionId: c.id, tid: '579451', title: '第1话');
+      store.addGroup(c.id, '番外');
+      store.renameEntry(c.id, '579451', '第一话（改）');
+      await ForumCollectionStore.saveNow();
+      expect(saveFile.existsSync(), isTrue);
+
+      ForumCollectionStore.resetForTest(file: saveFile);
+      await ForumCollectionStore.load();
+      final back = ForumCollectionStore.instance.collections.single;
+      expect(back.name, '若能成为你');
+      expect(back.intro, 'ろここ');
+      expect(back.origin, CollectionOrigin.manual);
+      expect(back.groups.length, 2);
+      expect(back.groups.first.entries.single.title, '第一话（改）');
+    });
+
+    test('坏档按空列表，不抛错', () async {
+      saveFile.writeAsStringSync('{不是 json');
+      await ForumCollectionStore.load();
+      expect(ForumCollectionStore.instance.collections, isEmpty);
+    });
+
+    test('合集落盘不写入进度字段：JSON 里没有任何 percent / lastPid', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '579451', title: '第1话');
+      await ForumCollectionStore.saveNow();
+      final raw = saveFile.readAsStringSync();
+      expect(raw.contains('readerPercent'), isFalse);
+      expect(raw.contains('lastPid'), isFalse);
+    });
+  });
+
+  group('副本命名与判重', () {
+    test('剥掉（导入）/（导入 2）后缀后再比名字', () {
+      expect(
+        ForumCollectionStore.stripCopySuffix('若能成为你（导入）'),
+        '若能成为你',
+      );
+      expect(
+        ForumCollectionStore.stripCopySuffix('若能成为你（导入 2）'),
+        '若能成为你',
+      );
+      expect(ForumCollectionStore.stripCopySuffix('名称'), '名称');
+    });
+
+    test('同名判重认副本后缀，不同名不判重', () {
+      final store = ForumCollectionStore.instance;
+      store.createCollection(name: '若能成为你');
+      expect(store.hasName('若能成为你'), isTrue);
+      expect(store.hasName('若能成为你（导入）'), isTrue);
+      expect(store.hasName('短篇集'), isFalse);
+    });
+
+    test('副本名顺延：导入 / 导入 2 / 导入 3', () {
+      final store = ForumCollectionStore.instance;
+      store.createCollection(name: '甲');
+      final first = store.importCollection(
+        const YamiboCollectionCodec().decode(<String, Object?>{
+          'schema': 'yamibo.collection/2',
+          'name': '甲',
+          'groups': <Object?>[
+            <String, Object?>{
+              'name': '',
+              'entries': <Object?>[
+                <String, Object?>{'tid': '1', 'title': 'a'},
+              ],
+            },
+          ],
+        }),
+      );
+      expect(first.name, '甲（导入）');
+      final second = store.importCollection(
+        const YamiboCollectionCodec().decode(<String, Object?>{
+          'schema': 'yamibo.collection/2',
+          'name': '甲',
+          'groups': <Object?>[
+            <String, Object?>{
+              'name': '',
+              'entries': <Object?>[
+                <String, Object?>{'tid': '1', 'title': 'a'},
+              ],
+            },
+          ],
+        }),
+      );
+      expect(second.name, '甲（导入 2）');
+      // 编号进的是 id / 组 id，不是 tid：导入不改条目身份
+      expect(second.flatEntries.single.tid, '1');
+    });
+
+    test('导入永远新建副本：同名不覆盖，条目 id 全新', () {
+      final store = ForumCollectionStore.instance;
+      final original = store.createCollection(name: '甲');
+      store.addEntry(collectionId: original.id, tid: '11', title: 'a');
+      final copy = store.importCollection(store.byId(original.id)!);
+      expect(copy.id, isNot(original.id));
+      expect(copy.groups.first.id, isNot(store.byId(original.id)!.groups.first.id));
+      expect(store.collections.length, 2);
+      expect(store.byId(original.id)!.name, '甲');
+    });
+  });
+
+  group('tid 收敛', () {
+    const resolver = YamiboTidResolver();
+
+    test('三种 URL 形态都收敛成纯 tid', () {
+      expect(
+        resolver.resolve('https://bbs.yamibo.com/thread-579458-1-1.html')?.tid,
+        '579458',
+      );
+      expect(
+        resolver.resolve('https://bbs.yamibo.com/forum.php?mod=viewthread&tid=579458')
+            ?.tid,
+        '579458',
+      );
+      expect(resolver.resolve('?tid=579458&page=2')?.tid, '579458');
+      expect(resolver.resolve('579458')?.tid, '579458');
+    });
+
+    test('认不出就返回 null，不猜', () {
+      expect(resolver.resolve('misc.php?mod=tag&id=123&type=thread'), isNull);
+      expect(resolver.resolve('第1话'), isNull);
+      expect(resolver.resolve(''), isNull);
+    });
+
+    test('多行粘贴按行拆、保序去重', () {
+      final refs = resolver.resolveAll(
+        'thread-579451-1-1.html\n579452\nhttps://x/forum.php?tid=579451\n乱写',
+      );
+      expect(refs.map((e) => e.tid), <String>['579451', '579452']);
+    });
+  });
+
+  group('codec', () {
+    const codec = YamiboCollectionCodec();
+
+    test('v2 导出：schema / source / groups / ext 齐全，不含 id 与进度', () {
+      final c = Collection(
+        id: 'c1',
+        name: '若能成为你',
+        intro: 'ろここ',
+        groups: <CollectionGroup>[
+          CollectionGroup(
+            id: 'g1',
+            name: '正篇',
+            entries: const <CollectionEntry>[
+              CollectionEntry(tid: '579451', title: '第1话'),
+            ],
+          ),
+          const CollectionGroup(id: 'g2'),
+        ],
+        credit: '整理者',
+      );
+      final json = codec.encode(c);
+      expect(json['schema'], 'yamibo.collection/2');
+      expect(json['coverTid'], '579451');
+      expect(json.containsKey('id'), isFalse);
+      expect(json['ext'], isEmpty);
+      expect((json['source'] as Map<String, Object?>)['credit'], '整理者');
+      final groups = json['groups'] as List<Object?>;
+      expect(groups.length, 2);
+      expect((groups.last as Map<String, Object?>)['name'], '');
+      final entry =
+          ((groups.first as Map<String, Object?>)['entries'] as List<Object?>).single
+              as Map<String, Object?>;
+      expect(entry, <String, Object?>{'tid': '579451', 'title': '第1话'});
+    });
+
+    test('v1 双读：顶层 entries 平铺合并成一个无名组', () {
+      final c = codec.decode(<String, Object?>{
+        'name': '旧合集',
+        'entries': <Object?>[
+          <String, Object?>{'tid': '11', 'title': 'a'},
+          <String, Object?>{'tid': '12', 'title': 'b'},
+        ],
+      });
+      expect(c.groups.length, 1);
+      expect(c.groups.single.isUnnamed, isTrue);
+      expect(c.flatEntries.map((e) => e.tid), <String>['11', '12']);
+      expect(YamiboCollectionCodec.legacyDecoded, isTrue);
+    });
+
+    test('v2 往返：编码后再解码，名字 / 组 / 条目不变', () {
+      final c = Collection(
+        id: 'c1',
+        name: '甲',
+        intro: '说明',
+        groups: <CollectionGroup>[
+          CollectionGroup(
+            id: 'g1',
+            name: '正篇',
+            entries: const <CollectionEntry>[
+              CollectionEntry(tid: '11', title: 'a'),
+              CollectionEntry(tid: '12', title: 'b'),
+            ],
+          ),
+        ],
+      );
+      final back = codec.decode(codec.encode(c));
+      expect(back.name, '甲');
+      expect(back.intro, '说明');
+      expect(back.groups.single.name, '正篇');
+      expect(back.flatEntries.map((e) => e.tid), <String>['11', '12']);
+      expect(YamiboCollectionCodec.legacyDecoded, isFalse);
+    });
+
+    test('没有任何条目就拒绝导入', () {
+      expect(
+        () => codec.decode(<String, Object?>{'schema': 'yamibo.collection/2', 'groups': <Object?>[]}),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('展示口径', () {
+    test('副行四种形态：空 / 全失效 / 还没开始读 / 读到 X', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      expect(CollectionSummary.of(c, tracks: ForumTrackStore.instance).subtitle,
+          '空合集');
+
+      store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+      store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+      var cur = store.byId(c.id)!;
+      expect(CollectionSummary.of(cur).subtitle, '共 2 条 · 还没开始读');
+
+      store.replaceInvalid(c.id, <String>{'11'});
+      cur = store.byId(c.id)!;
+      expect(CollectionSummary.of(cur).subtitle, '共 2 条 · 还没开始读 · 1 条失效');
+
+      store.replaceInvalid(c.id, <String>{'11', '12'});
+      cur = store.byId(c.id)!;
+      expect(CollectionSummary.of(cur).subtitle, '共 2 条 · 全部失效');
+    });
+
+    test('读到 X 取合集内最近读的那条的显示名，进度读追帖记录', () {
+      final store = ForumCollectionStore.instance;
+      final tracks = ForumTrackStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+      store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+
+      tracks.recordReaderProgress(
+        tid: '11',
+        tocPid: 'p1',
+        tocIndex: 0,
+        tocTitle: '',
+        percent: 1.0,
+      );
+      tracks.recordReaderProgress(
+        tid: '12',
+        tocPid: 'p2',
+        tocIndex: 1,
+        tocTitle: '',
+        percent: 0.6,
+      );
+
+      final summary = CollectionSummary.of(store.byId(c.id)!);
+      expect(summary.subtitle, '共 2 条 · 读到 第2话');
+      expect(summary.stateText('11'), '已读完');
+      expect(summary.stateText('12'), '读到 60%');
+    });
+
+    test('条目名兜底：自定义 → 帖子标题 → 第 N 条', () {
+      final store = ForumCollectionStore.instance;
+      final tracks = ForumTrackStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '11', title: '');
+      store.addEntry(collectionId: c.id, tid: '12', title: '条目自带名');
+      tracks.updateMeta(tid: '11', title: '帖子标题');
+
+      final summary = CollectionSummary.of(store.byId(c.id)!);
+      expect(summary.displayName(store.byId(c.id)!.flatEntries.first), '帖子标题');
+      expect(summary.displayName(store.byId(c.id)!.flatEntries.last), '条目自带名');
+
+      store.addEntry(collectionId: c.id, tid: '13', title: '');
+      final summary2 = CollectionSummary.of(store.byId(c.id)!);
+      expect(summary2.displayName(store.byId(c.id)!.flatEntries.last), '第 3 条');
+    });
+  });
+
+  group('失效运行期', () {
+    test('失效不落盘、不入导出，只影响状态', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '11', title: 'a');
+      store.setInvalid(c.id, '11', true);
+      await ForumCollectionStore.saveNow();
+      expect(saveFile.readAsStringSync().contains('"invalid"'), isFalse);
+
+      final summary = CollectionSummary.of(store.byId(c.id)!);
+      expect(summary.stateOf('11'), CollectionEntryState.invalid);
+    });
+  });
+
+  test('删除合集只删结构，追帖记录与进度不动', () {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: 'a');
+    tracks.track(tid: '11', title: '帖子甲');
+    tracks.recordReaderProgress(
+      tid: '11',
+      tocPid: 'p1',
+      tocIndex: 0,
+      tocTitle: '第1话',
+      percent: 0.4,
+    );
+
+    expect(store.deleteCollection(c.id), isTrue);
+    expect(store.collections, isEmpty);
+    expect(tracks.isTracked('11'), isTrue);
+    expect(tracks.recordOf('11')!.readerPercent, 0.4);
+  });
+
+  test('落盘内容能被 jsonDecode 重新读出（不是靠字符串拼的假档）', () async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: 'a');
+    await ForumCollectionStore.saveNow();
+    final json = jsonDecode(saveFile.readAsStringSync()) as Map<String, Object?>;
+    final list = json['collections'] as List<Object?>;
+    expect((list.single as Map<String, Object?>)['name'], '甲');
+  });
+}
