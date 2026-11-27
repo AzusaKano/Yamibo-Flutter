@@ -357,17 +357,24 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
 
   final imported = ForumCollectionStore.instance.importCollection(decoded);
   final tids = imported.flatEntries.map((e) => e.tid).toList();
-  final invalid = tids.isEmpty
-      ? const <String>{}
-      : await probeCollectionInvalid(tids);
-  ForumCollectionStore.instance.replaceInvalid(imported.id, invalid);
+  if (!context.mounted) return;
+  if (tids.isNotEmpty) showYmToast(context, '正在核对 ${tids.length} 条…');
 
-  // 探测拿到的标题顺手回填，免得条目只剩「第 N 条」。
+  // 一次探测同时拿「失效」与「标题」，不为同一批 tid 再打一遍。
+  final results = await probeCollectionAll(tids);
+  final invalid = <String>{
+    for (final e in results.entries)
+      if (e.value.status == CollectionProbeStatus.invalid) e.key,
+  };
+  ForumCollectionStore.instance.replaceInvalid(imported.id, invalid);
   for (final entry in imported.flatEntries) {
     if (entry.title.trim().isNotEmpty) continue;
-    final result = await probeCollectionTid(entry.tid);
-    if (result.status == CollectionProbeStatus.valid && result.title.isNotEmpty) {
-      ForumCollectionStore.instance.renameEntry(imported.id, entry.tid, result.title);
+    final result = results[entry.tid];
+    if (result != null && result.status == CollectionProbeStatus.valid) {
+      if (result.title.isNotEmpty) {
+        ForumCollectionStore.instance
+            .renameEntry(imported.id, entry.tid, result.title);
+      }
     }
   }
 

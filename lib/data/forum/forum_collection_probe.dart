@@ -69,27 +69,38 @@ Future<CollectionProbeResult> probeCollectionTid(String tid) async {
   }
 }
 
-/// 批量判定：并发 [concurrency] 条，返回**确认失效**的 tid 集合。
+/// 批量判定：并发 [concurrency] 条，返回 tid → 结论。
 ///
-/// unknown 的条目既不出现在返回集合里，也不进「有效」名单 —— 调用方拿到的
-/// 只是「这些确实打不开」，其余保持原状态等下次重试。
-Future<Set<String>> probeCollectionInvalid(
+/// 一次探测同时拿到「打不开」与「标题」两个结果，调用方不要为同一批 tid
+/// 再探一遍。结论是 unknown 的条目保持原状态等下次重试。
+Future<Map<String, CollectionProbeResult>> probeCollectionAll(
   List<String> tids, {
   int concurrency = 4,
 }) async {
-  final invalid = <String>{};
-  if (tids.isEmpty) return invalid;
+  final results = <String, CollectionProbeResult>{};
+  if (tids.isEmpty) return results;
   var cursor = 0;
 
   Future<void> worker() async {
     while (cursor < tids.length) {
       final tid = tids[cursor++];
-      final result = await probeCollectionTid(tid);
-      if (result.status == CollectionProbeStatus.invalid) invalid.add(tid);
+      results[tid] = await probeCollectionTid(tid);
     }
   }
 
   final workers = concurrency < tids.length ? concurrency : tids.length;
   await Future.wait(<Future<void>>[for (var i = 0; i < workers; i++) worker()]);
-  return invalid;
+  return results;
+}
+
+/// 只要「确认失效」的 tid 集合。unknown 既不进失效，也不算有效。
+Future<Set<String>> probeCollectionInvalid(
+  List<String> tids, {
+  int concurrency = 4,
+}) async {
+  final results = await probeCollectionAll(tids, concurrency: concurrency);
+  return <String>{
+    for (final e in results.entries)
+      if (e.value.status == CollectionProbeStatus.invalid) e.key,
+  };
 }
