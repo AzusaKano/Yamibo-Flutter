@@ -182,7 +182,9 @@ class YmCollectionGroupRow extends StatelessWidget {
       onTap: onTap,
       onLongPress: onEditor,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+        // 纵向间距由列表给（顶栏到首块 14、组与组之间 14），这里只留组头自己
+        // 与下方卡片的 4。
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
         child: Row(
           children: [
             AnimatedRotation(

@@ -65,7 +65,9 @@ class _YmInput extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 44),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: c.inputOnBg,
+        // 弹层背景是 sheet 档：输入框用 inputOnCard（打样 .input 同值）。
+        // inputOnBg 是页面底色那一档，铺在弹层上会比面板更深一档。
+        color: c.inputOnCard,
         borderRadius: BorderRadius.circular(YmRadius.ctrl),
       ),
       child: TextField(
@@ -111,14 +113,22 @@ class _SheetActions extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
       child: Row(
         children: [
+          // 弹层背景是 sheet 档，不用 YmDialogButton：那套是给确认弹窗的
+          // card 底设计的（取消 fillPlain 在 sheet 上会比面板更亮，主次反过来）。
           Expanded(
-            child: YmDialogButton(label: cancelText, onTap: onCancel),
+            child: YmButton(
+              label: cancelText,
+              kind: YmButtonKind.tint,
+              expanded: true,
+              onTap: onCancel,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: YmDialogButton(
+            child: YmButton(
               label: confirmText,
-              primary: true,
+              kind: YmButtonKind.primary,
+              expanded: true,
               onTap: confirmEnabled ? onConfirm : null,
             ),
           ),

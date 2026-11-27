@@ -422,12 +422,17 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   Widget _body(Collection collection, CollectionSummary summary) {
     final c = YmScope.of(context).colors;
     final flat = collection.flatEntries;
-    final rows = <Widget>[];
+    final blocks = <Widget>[];
 
+    var first = true;
     for (final group in collection.groups) {
       final collapsed = collection.isCollapsed(group.id);
+      // 组与组之间 14；顶栏到首块也由列表的 14 顶距承担。
+      if (!first) blocks.add(const SizedBox(height: 14));
+      first = false;
+      // 组头在卡片**外**：标题不属于卡片内容，卡片只装条目。
       if (!group.isUnnamed) {
-        rows.add(
+        blocks.add(
           Builder(
             builder: (rowCtx) => YmCollectionGroupRow(
               name: group.name,
@@ -442,40 +447,47 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
           ),
         );
       }
-      if (collapsed) continue;
-      for (final entry in group.entries) {
-        final index = flat.indexWhere((e) => e.tid == entry.tid) + 1;
-        final state = summary.stateOf(entry.tid);
-        rows.add(
-          Builder(
-            builder: (rowCtx) => YmCollectionEntryRow(
-              index: index,
-              title: summary.displayName(entry),
-              state: state,
-              stateText: _retrying.contains(entry.tid)
-                  ? '正在重试…'
-                  : summary.stateText(entry.tid),
-              onTap: () => ymPush(context, ForumThreadPage(tid: entry.tid)),
-              onLongPress: () => _entryMenu(rowCtx, collection, group, entry),
-              onRemove: state == CollectionEntryState.invalid
-                  ? () => _removeEntry(
-                        collection,
-                        entry,
-                        summary.displayName(entry),
-                      )
-                  : null,
-            ),
-          ),
-        );
-      }
+      if (collapsed || group.entries.isEmpty) continue;
+
+      blocks.add(
+        YmCardList(
+          children: [
+            for (final entry in group.entries)
+              Builder(
+                builder: (rowCtx) {
+                  final index = flat.indexWhere((e) => e.tid == entry.tid) + 1;
+                  final state = summary.stateOf(entry.tid);
+                  return YmCollectionEntryRow(
+                    index: index,
+                    title: summary.displayName(entry),
+                    state: state,
+                    stateText: _retrying.contains(entry.tid)
+                        ? '正在重试…'
+                        : summary.stateText(entry.tid),
+                    onTap: () => ymPush(context, ForumThreadPage(tid: entry.tid)),
+                    onLongPress: () =>
+                        _entryMenu(rowCtx, collection, group, entry),
+                    onRemove: state == CollectionEntryState.invalid
+                        ? () => _removeEntry(
+                              collection,
+                              entry,
+                              summary.displayName(entry),
+                            )
+                        : null,
+                  );
+                },
+              ),
+          ],
+        ),
+      );
     }
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(top: 14, bottom: 10),
       children: [
         if (collection.intro.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
             child: Text(
               collection.intro,
               style: TextStyle(
@@ -485,7 +497,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
               ),
             ),
           ),
-        YmCardList(children: rows),
+        ...blocks,
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
           child: Text(
