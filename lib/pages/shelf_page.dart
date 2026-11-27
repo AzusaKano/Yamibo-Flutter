@@ -4,6 +4,8 @@ import '../data/api.dart';
 import '../data/app_state.dart';
 import '../data/cache/ym_cache_store.dart' show YmCache;
 import '../data/cn.dart';
+import '../data/collection_prefs.dart';
+import '../data/forum/forum_collection.dart';
 import '../data/forum/forum_track.dart';
 import '../data/http.dart';
 import '../data/library.dart';
@@ -13,28 +15,33 @@ import '../design/theme.dart';
 import '../design/tokens.dart';
 import '../design/widgets/async_view.dart';
 import '../design/widgets/chip.dart';
+import '../design/widgets/forum/forum_collection_row.dart';
 import '../design/widgets/forum/forum_track_row.dart';
 import '../design/widgets/hscroll_fade.dart';
 import '../design/widgets/lists.dart';
+import '../design/widgets/menu.dart';
 import '../design/widgets/rows.dart' show YmActionRow;
 import '../design/widgets/selection.dart';
 import '../design/widgets/sheet.dart';
 import '../design/widgets/state_view.dart';
 import '../design/widgets/toast.dart';
 import '../design/widgets/top_bar.dart';
+import 'forum/forum_collection_page.dart';
+import 'forum/forum_collection_sheets.dart';
 import 'forum/forum_thread_page.dart' show ForumThreadPage;
 import 'login_page.dart';
 import 'openers.dart';
 import 'routes.dart';
 import '../design/pressable.dart';
 
-/// 书架（底栏第二项）。三枚胶囊 tab：
+/// 书架（底栏第二项）。三枚胶囊 tab（合集开启时第四枚）：
 ///
 /// - **本地** = `ym_library.json` 的书架（手动 / 详情页「加入书架」写入，只在本机）；
 /// - **在线** = 站内书签（`/my/bookmark`）。在线**不支持多选**：站点只认单条翻转删除；
-/// - **追帖** = `ym_forum_track.json` 的论坛追帖（本地能力，与站内收藏互不替代）。
+/// - **追帖** = `ym_forum_track.json` 的论坛追帖（本地能力，与站内收藏互不替代）；
+/// - **合集** = `ym_forum_collections.json`（实验开关控制，关掉只隐藏入口、不删数据）。
 ///
-/// ⚠ 三套数据**并列展示、不合并、不双写** —— 哪套在哪个 tab 里，用户看得见，
+/// ⚠ 几套数据**并列展示、不合并、不双写** —— 哪套在哪个 tab 里，用户看得见，
 /// 所以不需要冲突规则。
 ///
 /// 本地版式对齐 uni `pages/mine` 的 shelf 模式：顶栏副行 = N 本；提示条；行内 =
@@ -50,8 +57,13 @@ class _ShelfPageState extends State<ShelfPage> {
   static const int _tabLocal = 0;
   static const int _tabOnline = 1;
   static const int _tabTracked = 2;
+  static const int _tabCollection = 3;
 
   int _tab = _tabLocal;
+
+  /// 合集页右上角 ＋ 的菜单触发器（算显式落点用）。
+  final GlobalKey _collectionAddKey = GlobalKey();
+  bool _collectionAddOpen = false;
 
   /// 本地 tab 的选择模式（T22）：右上是「选择 / 取消」，长按进选择，底部条批量移出。
   /// 在线书签不支持多选，切到在线 tab 时退出。
@@ -87,15 +99,25 @@ class _ShelfPageState extends State<ShelfPage> {
   void initState() {
     super.initState();
     rootTab.addListener(_onRootTabChanged);
+    YmCollectionPrefs.instance.addListener(_onCollectionPrefsChanged);
   }
 
   @override
   void dispose() {
     rootTab.removeListener(_onRootTabChanged);
+    YmCollectionPrefs.instance.removeListener(_onCollectionPrefsChanged);
     _kw.dispose();
     _kwFocus.dispose();
     _onlineSub.dispose();
     super.dispose();
+  }
+
+  /// 开关关掉时第 4 枚胶囊不出现；停在那一枚就回落本地，
+  /// 否则会停在一个没有入口的页面上。
+  void _onCollectionPrefsChanged() {
+    if (!YmCollectionPrefs.instance.enabled && _tab == _tabCollection) {
+      setState(() => _tab = _tabLocal);
+    }
   }
 
   void _onRootTabChanged() {
@@ -358,6 +380,89 @@ class _ShelfPageState extends State<ShelfPage> {
     );
   }
 
+  /* ------------------------------ 合集 tab ----------------------------- */
+
+  /// 合集页右上角 ＋：新建合集 / 从文件导入。
+  Future<void> _openCollectionAdd() async {
+    if (_collectionAddOpen || !mounted) return;
+    setState(() => _collectionAddOpen = true);
+    final box = _collectionAddKey.currentContext?.findRenderObject();
+    final screen = MediaQuery.sizeOf(context);
+    double? top;
+    double? right;
+    if (box is RenderBox && box.attached) {
+      final pos = box.localToGlobal(Offset.zero);
+      top = pos.dy + box.size.height + 4;
+      right = screen.width - pos.dx - box.size.width;
+    }
+    await showYmMenu(
+      context,
+      placement: YmMenuPlacement(
+        top: top ?? screen.height * 0.12,
+        right: right ?? 14,
+        origin: YmMenuOrigin.topRight,
+      ),
+      sections: [
+        YmMenuSection(
+          items: [
+            YmMenuItemData(label: '新建合集', onTap: _createCollection),
+            YmMenuItemData(
+              label: '从文件导入',
+              onTap: () => showCollectionImportSheet(context),
+            ),
+          ],
+        ),
+      ],
+      semanticLabel: '合集操作',
+    );
+    if (mounted) setState(() => _collectionAddOpen = false);
+  }
+
+  Future<void> _createCollection() async {
+    final name = await showCollectionNameSheet(
+      context,
+      hint: '合集名（可留空，之后再改）',
+    );
+    if (name == null) return;
+    ForumCollectionStore.instance.createCollection(name: name);
+    if (!mounted) return;
+    showYmToast(context, '已新建');
+  }
+
+  Widget _collectionBody(BuildContext context, ForumCollectionStore store) {
+    final items = store.collections;
+    if (items.isEmpty) {
+      return ListView(
+        children: [
+          YmStateView(
+            title: '还没有合集',
+            desc: '合集是你自己编的一串帖子。用上面的 ＋ 新建或导入，也可以在帖子页加进来。',
+            actionLabel: '去看看帖子',
+            onAction: () => rootTab.value = 3,
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 10),
+      children: [
+        YmCardList(
+          children: [
+            for (final c in items)
+              YmCollectionRow(
+                collection: c,
+                summary: CollectionSummary.of(c),
+                onTap: () => ymPush(
+                  context,
+                  ForumCollectionPage(collectionId: c.id),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   /* ------------------------------ 在线 tab ----------------------------- */
 
   /// 书签条目只有章节 id ⇒ 作品 id 要回源取一次。
@@ -544,6 +649,10 @@ class _ShelfPageState extends State<ShelfPage> {
           chip('在线（书签）', _tabOnline),
           const SizedBox(width: 8),
           chip('追帖', _tabTracked),
+          if (YmCollectionPrefs.instance.enabled) ...[
+            const SizedBox(width: 8),
+            chip('合集', _tabCollection),
+          ],
         ],
       ),
     );
@@ -685,6 +794,19 @@ class _ShelfPageState extends State<ShelfPage> {
           semanticLabel: '搜索书架',
           onTap: _enterSearch,
         ),
+        if (_tab == _tabCollection) ...[
+          const SizedBox(width: 4),
+          YmCircleButton(
+            key: _collectionAddKey,
+            icon: Icon(
+              Icons.add,
+              size: 24,
+              color: _collectionAddOpen ? c.brand : c.textStrong,
+            ),
+            semanticLabel: '新建或导入合集',
+            onTap: _openCollectionAdd,
+          ),
+        ],
         if (showSelect) ...[
           const SizedBox(width: 4),
           YmTopBarAction(
@@ -726,13 +848,19 @@ class _ShelfPageState extends State<ShelfPage> {
         fit: StackFit.expand,
         children: [
           AnimatedBuilder(
-            // 三个 tab 的可见集合都随各自 store 刷新；在线 tab 的副行靠 _onlineSub。
-            animation: Listenable.merge([YmLibrary.instance, ForumTrackStore.instance]),
+            // 各 tab 的可见集合都随各自 store 刷新；在线 tab 的副行靠 _onlineSub。
+            animation: Listenable.merge([
+              YmLibrary.instance,
+              ForumTrackStore.instance,
+              ForumCollectionStore.instance,
+              YmCollectionPrefs.instance,
+            ]),
             builder: (context, _) {
               final lib = YmLibrary.instance;
               final rawShelf = lib.shelfEntries;
               final track = ForumTrackStore.instance;
               final rawTracked = track.trackedRecords;
+              final collections = ForumCollectionStore.instance.collections;
               final keyword = _kw.text;
 
               // 筛选行出现条件（任务 2 / 3）。不满足时旧筛选不生效：否则数据变了
@@ -760,6 +888,9 @@ class _ShelfPageState extends State<ShelfPage> {
                   return trackedHit
                       ? '找到 ${trackedItems.length} 条'
                       : '${rawTracked.length} 条';
+                }
+                if (_tab == _tabCollection) {
+                  return '${collections.length} 个';
                 }
                 return onlineSub;
               }
@@ -805,7 +936,12 @@ class _ShelfPageState extends State<ShelfPage> {
                             ? _localBody(context, lib, localItems)
                             : (_tab == _tabTracked
                                 ? _trackedBody(context, track, trackedItems)
-                                : _onlineBody(context)),
+                                : (_tab == _tabCollection
+                                    ? _collectionBody(
+                                        context,
+                                        ForumCollectionStore.instance,
+                                      )
+                                    : _onlineBody(context))),
                       ),
                     ],
                   ),
