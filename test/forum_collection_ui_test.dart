@@ -349,8 +349,6 @@ void main() {
     await tester.tap(find.text('第NN话（补零）'));
     await tester.pumpAndSettle();
     expect(find.text('第7话 → 第01话'), findsOneWidget);
-    expect(find.text('第8话 → 第02话'), findsOneWidget);
-    expect(find.text('…还有 1 条'), findsOneWidget);
 
     // 换成纯编号：整名变成序号
     await tester.tap(find.text('纯编号'));

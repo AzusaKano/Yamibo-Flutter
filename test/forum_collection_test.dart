@@ -609,30 +609,19 @@ void main() {
       expect(const CollectionRenameRule().isUsable, isFalse);
     });
 
-    test('预览：最多三行，多出来的报「还有 N 条」', () {
-      const rule = CollectionRenameRule(pattern: r'\d+', replacement: '{n}');
-      final lines = ymRenamePreview(
-        const <String>['第7话', '第8话', '第9话', '第10话', '第11话'],
-        rule,
+    test('预览：只给第一条的「原名 → 新名」', () {
+      const rule = CollectionRenameRule(replacement: '第{n}话', padWidth: 2);
+      expect(
+        ymRenamePreviewLine('很长很长的一个标题 第7话', rule),
+        '很长很长的一个标题 第7话 → 第01话',
       );
-      expect(lines.length, 4);
-      expect(lines.first, '第7话 → 第1话');
-      expect(lines.last, '…还有 2 条');
-
-      final short = ymRenamePreview(const <String>['第7话'], rule);
-      expect(short.length, 1);
-      expect(short.single, '第7话 → 第1话');
+      // 规则不可用就没有预览
+      expect(ymRenamePreviewLine('第1话', const CollectionRenameRule()), '');
     });
 
     test('预览：空名字显示成（空）', () {
       const rule = CollectionRenameRule(replacement: '第{n}话');
-      final lines = ymRenamePreview(const <String>[''], rule);
-      expect(lines.single, '（空） → 第1话');
-      // 规则不可用就没有预览
-      expect(
-        ymRenamePreview(const <String>['第1话'], const CollectionRenameRule()),
-        isEmpty,
-      );
+      expect(ymRenamePreviewLine('', rule), '（空） → 第1话');
     });
   });
 }

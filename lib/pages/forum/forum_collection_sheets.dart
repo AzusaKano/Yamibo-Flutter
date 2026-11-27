@@ -91,7 +91,9 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
         final rule = ruleOf();
-        final preview = ymRenamePreview(samples, rule);
+        final preview = samples.isEmpty
+            ? ''
+            : ymRenamePreviewLine(samples.first, rule);
         return _SheetBody(
           children: [
             YmSheetHeader(title: '批量改名', subtitle: '作用于已选的 $count 条，按列表顺序编号'),
@@ -190,26 +192,14 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
                     color: YmScope.of(ctx).colors.card,
                     borderRadius: BorderRadius.circular(YmRadius.ctrl),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final line in preview)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Text(
-                            line,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: YmFont.small12,
-                              height: 1.5,
-                              color: line.startsWith('…')
-                                  ? YmScope.of(ctx).colors.text3
-                                  : YmScope.of(ctx).colors.text2,
-                            ),
-                          ),
-                        ),
-                    ],
+                  // 只给一条、允许换行：要看得清覆盖后的完整名字。
+                  child: Text(
+                    preview,
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      height: 1.6,
+                      color: YmScope.of(ctx).colors.text2,
+                    ),
                   ),
                 ),
               ),

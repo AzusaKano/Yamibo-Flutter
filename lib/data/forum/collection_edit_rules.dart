@@ -128,23 +128,22 @@ class CollectionRenamePreset {
       .padLeft(padWidth > 0 ? padWidth : startNumber.toString().length, '0');
 }
 
-/// 预设清单。都是「保留其余文字、只把序号换掉」或「删掉某一段」，
-/// 不会吃掉整条名字（整名重设交给「纯编号」那一条，它写明是整名替换）。
+/// 预设清单分两类：
+/// - **覆盖型**（第N话 / 补零 / 第N章 / 纯编号）：不带匹配式，整条名字换成模板，
+///   这是「我来给这部合集统一命名」的主用途；
+/// - **修剪型**（去【】前缀 / 去话号）：必须带匹配式，只删掉名字里的某一段。
 const List<CollectionRenamePreset> kCollectionRenamePresets = <CollectionRenamePreset>[
   CollectionRenamePreset(
     label: '第N话',
-    pattern: r'第\s*\d+\s*话',
     replacement: '第{n}话',
   ),
   CollectionRenamePreset(
     label: '第NN话（补零）',
-    pattern: r'第\s*\d+\s*话',
     replacement: '第{n}话',
     padWidth: 2,
   ),
   CollectionRenamePreset(
     label: '第N章',
-    pattern: r'第\s*\d+\s*章',
     replacement: '第{n}章',
   ),
   CollectionRenamePreset(
@@ -161,25 +160,13 @@ const List<CollectionRenamePreset> kCollectionRenamePresets = <CollectionRenameP
   ),
 ];
 
-/// 预览：把前 [limit] 条样本按规则算一遍，多出来的给一句「还有 N 条」。
+/// 预览：只算第一条，`原名 → 新名`。规则不可用时返回空串。
 ///
-/// 样本是「当前显示名」，空串按「（空）」占位，免得预览里出现一个空箭头。
-List<String> ymRenamePreview(
-  List<String> samples,
-  CollectionRenameRule rule, {
-  int limit = 3,
-}) {
-  if (samples.isEmpty || !rule.isUsable) return const <String>[];
-  final shown = samples.length < limit ? samples.length : limit;
-  final lines = <String>[
-    for (var i = 0; i < shown; i++)
-      '${samples[i].isEmpty ? '（空）' : samples[i]} → '
-          '${rule.apply(samples[i], i).isEmpty ? '（空）' : rule.apply(samples[i], i)}',
-  ];
-  if (samples.length > shown) {
-    lines.add('…还有 ${samples.length - shown} 条');
-  }
-  return lines;
+/// 只给一条是因为要看得清「覆盖后长什么样」，名字本身可能很长。
+String ymRenamePreviewLine(String sample, CollectionRenameRule rule) {
+  if (!rule.isUsable) return '';
+  String shown(String text) => text.isEmpty ? '（空）' : text;
+  return '${shown(sample)} → ${shown(rule.apply(sample, 0))}';
 }
 
 /// 名字里的首个整数：`第12话` → 12，`第12话-2` → 12，`番外` → null。
