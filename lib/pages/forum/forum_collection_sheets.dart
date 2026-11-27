@@ -14,6 +14,7 @@ import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
 import '../../design/pressable.dart';
 import '../../design/widgets/chip.dart';
+import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/rows.dart';
 import '../../design/widgets/sheet.dart';
@@ -81,6 +82,8 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
         replacement: replacement.text,
         startNumber: int.tryParse(start.text.trim()) ?? 1,
         numberBefore: numberBefore,
+        // 补零宽度取「开始数字」框里键入的字符数：写 01 就得到 01、02。
+        padWidth: start.text.replaceAll(RegExp(r'[^0-9]'), '').length,
       );
 
   return showYmSheet<CollectionRenameRule>(
@@ -88,11 +91,35 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
         final rule = ruleOf();
-        final sample = samples.isEmpty ? '' : samples.first;
-        final preview = rule.preview(sample);
+        final preview = ymRenamePreview(samples, rule);
         return _SheetBody(
           children: [
             YmSheetHeader(title: '批量改名', subtitle: '作用于已选的 $count 条，按列表顺序编号'),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: SizedBox(
+                width: double.infinity,
+                child: YmHScrollFade(
+                  spacing: 8,
+                  children: [
+                    for (final preset in kCollectionRenamePresets)
+                      YmChip(
+                        style: YmChipStyle.line,
+                        pressKind: YmPressKind.solid,
+                        label: preset.label,
+                        active: pattern.text.trim() == preset.pattern &&
+                            replacement.text == preset.replacement &&
+                            start.text.trim() == preset.startText,
+                        onTap: () => setState(() {
+                          pattern.text = preset.pattern;
+                          replacement.text = preset.replacement;
+                          start.text = preset.startText;
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
             _RuleRow(
               label: '匹配',
               child: YmSheetInput(
@@ -155,13 +182,34 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
             ),
             if (preview.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  preview,
-                  style: TextStyle(
-                    fontSize: YmFont.small12,
-                    height: 1.5,
-                    color: YmScope.of(ctx).colors.text3,
+                padding: const EdgeInsets.only(top: 12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: YmScope.of(ctx).colors.card,
+                    borderRadius: BorderRadius.circular(YmRadius.ctrl),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final line in preview)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            line,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: YmFont.small12,
+                              height: 1.5,
+                              color: line.startsWith('…')
+                                  ? YmScope.of(ctx).colors.text3
+                                  : YmScope.of(ctx).colors.text2,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),

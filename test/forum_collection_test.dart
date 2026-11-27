@@ -473,10 +473,12 @@ void main() {
       expect(keepGroup.apply('第7话', 2), '第卷7-3话');
     });
 
-    test('非法正则不合法、模板为空不可用', () {
+    test('非法正则不合法；模板与匹配都空才不可用', () {
       expect(const CollectionRenameRule(pattern: '(').patternValid, isFalse);
       expect(const CollectionRenameRule(pattern: '(').isUsable, isFalse);
-      expect(const CollectionRenameRule(pattern: 'x').isUsable, isFalse);
+      // 有匹配段、替换为空 = 删除匹配段，这是可用规则
+      expect(const CollectionRenameRule(pattern: 'x').isUsable, isTrue);
+      expect(const CollectionRenameRule().isUsable, isFalse);
     });
 
     test('预览取第一条算', () {
@@ -575,6 +577,62 @@ void main() {
 
       YmCache.resetForTest();
       dir.deleteSync(recursive: true);
+    });
+  });
+
+  group('改名预设与预览', () {
+    test('预设能直接套用：第N话 / 补零 / 第N章 / 纯编号', () {
+      CollectionRenamePreset preset(String label) =>
+          kCollectionRenamePresets.firstWhere((p) => p.label == label);
+
+      expect(preset('第N话').rule.apply('第7话', 0), '第1话');
+      expect(preset('第NN话（补零）').rule.apply('第7话', 0), '第01话');
+      expect(preset('第NN话（补零）').rule.apply('第7话', 11), '第12话');
+      expect(preset('第N章').rule.apply('第3章', 4), '第5章');
+      expect(preset('纯编号').rule.apply('第7话', 0), '1');
+      expect(preset('纯编号').startText, '1');
+    });
+
+    test('预设里的删除型：去【】前缀、去话号', () {
+      CollectionRenamePreset preset(String label) =>
+          kCollectionRenamePresets.firstWhere((p) => p.label == label);
+
+      expect(preset('去掉【】前缀').rule.apply('【和菓子】第7话', 0), '第7话');
+      expect(preset('去掉话号').rule.apply('作品名 第7话', 0), '作品名');
+    });
+
+    test('只删不换也算可用（替换为空但有匹配段）', () {
+      const rule = CollectionRenameRule(pattern: r'第\d+话');
+      expect(rule.isUsable, isTrue);
+      expect(rule.apply('第7话 番外', 0), ' 番外');
+      // 两方面都空才不可用
+      expect(const CollectionRenameRule().isUsable, isFalse);
+    });
+
+    test('预览：最多三行，多出来的报「还有 N 条」', () {
+      const rule = CollectionRenameRule(pattern: r'\d+', replacement: '{n}');
+      final lines = ymRenamePreview(
+        const <String>['第7话', '第8话', '第9话', '第10话', '第11话'],
+        rule,
+      );
+      expect(lines.length, 4);
+      expect(lines.first, '第7话 → 第1话');
+      expect(lines.last, '…还有 2 条');
+
+      final short = ymRenamePreview(const <String>['第7话'], rule);
+      expect(short.length, 1);
+      expect(short.single, '第7话 → 第1话');
+    });
+
+    test('预览：空名字显示成（空）', () {
+      const rule = CollectionRenameRule(replacement: '第{n}话');
+      final lines = ymRenamePreview(const <String>[''], rule);
+      expect(lines.single, '（空） → 第1话');
+      // 规则不可用就没有预览
+      expect(
+        ymRenamePreview(const <String>['第1话'], const CollectionRenameRule()),
+        isEmpty,
+      );
     });
   });
 }

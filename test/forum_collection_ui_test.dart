@@ -15,6 +15,7 @@ import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_sheets.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
 import 'package:yamibo_flutter/pages/shelf_page.dart';
 
@@ -320,5 +321,41 @@ void main() {
       expect(size!.$1, kCollectionCoverWidth);
       expect(size.$2, 138); // 400×600 等比缩到宽 92
     });
+  });
+
+  testWidgets('批量改名弹层：点预设后预览跟着变', (tester) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionRenameSheet(
+                ctx,
+                samples: const <String>['第7话', '第8话', '第9话', '第10话'],
+                count: 4,
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('第N话'), findsOneWidget);
+
+    // 补零预设：开始数字填 01，预览要跟着补零，并且最多只列三行
+    await tester.tap(find.text('第NN话（补零）'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 第01话'), findsOneWidget);
+    expect(find.text('第8话 → 第02话'), findsOneWidget);
+    expect(find.text('…还有 1 条'), findsOneWidget);
+
+    // 换成纯编号：整名变成序号
+    await tester.tap(find.text('纯编号'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 1'), findsOneWidget);
+    await drain(tester);
   });
 }
