@@ -8,11 +8,14 @@ import '../../design/tokens.dart';
 import '../../design/widgets/forum/forum_collection_row.dart';
 import '../../design/widgets/lists.dart' show YmCardList;
 import '../../design/widgets/menu.dart';
+import '../../design/widgets/selection.dart'
+    show YmSelectAction, YmSelectActionKind, YmSelectBar, YmTopBarAction;
 import '../../design/widgets/sheet.dart';
 import '../../design/widgets/state_view.dart';
 import '../../design/widgets/toast.dart';
 import '../../design/widgets/top_bar.dart';
 import '../routes.dart' show ymPush;
+import 'forum_collection_edit_page.dart';
 import 'forum_collection_sheets.dart';
 import 'forum_thread_page.dart' show ForumThreadPage;
 
@@ -36,6 +39,10 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
 
   /// 正在重试的条目（防连点）。
   final Set<String> _retrying = <String>{};
+
+  /// 选择模式：只做「移出合集」。改名 / 排序 / 移动都在批量编辑页。
+  bool _selecting = false;
+  final Set<String> _selected = <String>{};
 
   Collection? get _collection => ForumCollectionStore.instance.byId(widget.collectionId);
 
@@ -75,6 +82,19 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
             YmMenuItemData(
               label: '新建分组',
               onTap: () => _newGroup(collection),
+            ),
+            YmMenuItemData(
+              label: '批量编辑',
+              description: '拖动排序、改名、正则编号',
+              onTap: () => ymPush(
+                context,
+                ForumCollectionEditPage(collectionId: collection.id),
+              ),
+            ),
+            YmMenuItemData(
+              label: '选择条目',
+              enabled: collection.entryCount > 0,
+              onTap: () => setState(() => _selecting = true),
             ),
           ],
         ),
@@ -341,6 +361,45 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     ForumCollectionStore.instance.deleteGroup(collection.id, group.id);
   }
 
+  /* ------------------------------ 选择模式 ------------------------------ */
+
+  void _toggleSelect(String tid) {
+    setState(() {
+      if (!_selected.remove(tid)) _selected.add(tid);
+      if (_selected.isEmpty) _selecting = false;
+    });
+  }
+
+  void _selectAll(List<CollectionEntry> entries) {
+    setState(() {
+      if (_selected.length == entries.length) {
+        _selected.clear();
+        _selecting = false;
+      } else {
+        _selected
+          ..clear()
+          ..addAll(entries.map((e) => e.tid));
+      }
+    });
+  }
+
+  Future<void> _removeSelected(Collection collection) async {
+    if (_selected.isEmpty) return;
+    final ok = await showYmConfirm(
+      context,
+      title: '移出合集',
+      content: '把选中的 ${_selected.length} 条移出这个合集？原帖与阅读进度不受影响。',
+      confirmText: '移出',
+      danger: true,
+    );
+    if (ok != true || !mounted) return;
+    ForumCollectionStore.instance.removeEntries(collection.id, _selected);
+    setState(() {
+      _selected.clear();
+      _selecting = false;
+    });
+  }
+
   /* ------------------------------ 失效重试 ------------------------------ */
 
   Future<void> _retry(Collection collection, String tid) async {
@@ -394,23 +453,58 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                 leading: const YmBackButton(),
                 title: collection.name.isEmpty ? '未命名合集' : collection.name,
                 subtitle: summary.subtitle,
-                trailing: YmMenuIconTrigger(
-                  key: _menuKey,
-                  isOpen: _menuOpen,
-                  onTap: _openMenu,
-                ),
+                trailing: _selecting
+                    ? YmTopBarAction(
+                        label: '取消',
+                        onTap: () => setState(() {
+                          _selecting = false;
+                          _selected.clear();
+                        }),
+                      )
+                    : YmMenuIconTrigger(
+                        key: _menuKey,
+                        isOpen: _menuOpen,
+                        onTap: _openMenu,
+                      ),
               ),
               Expanded(
-                child: collection.entryCount == 0
-                    ? ListView(
-                        children: const [
-                          YmStateView(
-                            title: '这个合集还没有条目',
-                            desc: '在帖子页点「加入合集」，就会收进来',
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    collection.entryCount == 0
+                        ? ListView(
+                            children: const [
+                              YmStateView(
+                                title: '这个合集还没有条目',
+                                desc: '在帖子页点「加入合集」，就会收进来',
+                              ),
+                            ],
+                          )
+                        : _body(collection, summary),
+                    if (_selecting)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: YmSelectBar(
+                          countText: '已选 ${_selected.length} 项',
+                          leading: YmSelectAction(
+                            label: _selected.length == collection.entryCount
+                                ? '取消全选'
+                                : '全选',
+                            kind: YmSelectActionKind.selectAll,
+                            onTap: () => _selectAll(collection.flatEntries),
                           ),
-                        ],
-                      )
-                    : _body(collection, summary),
+                          trailing: YmSelectAction(
+                            label: '移出',
+                            kind: YmSelectActionKind.delete,
+                            enabled: _selected.isNotEmpty,
+                            onTap: () => _removeSelected(collection),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ],
           );
@@ -467,10 +561,19 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                     stateText: _retrying.contains(entry.tid)
                         ? '正在重试…'
                         : summary.stateText(entry.tid),
-                    onTap: () => ymPush(context, ForumThreadPage(tid: entry.tid)),
-                    onLongPress: () =>
-                        _entryMenu(rowCtx, view, group, entry),
-                    onRemove: state == CollectionEntryState.invalid
+                    selectionMode: _selecting,
+                    selected: _selected.contains(entry.tid),
+                    onTap: () {
+                      if (_selecting) {
+                        _toggleSelect(entry.tid);
+                        return;
+                      }
+                      ymPush(context, ForumThreadPage(tid: entry.tid));
+                    },
+                    onLongPress: () => _selecting
+                        ? _toggleSelect(entry.tid)
+                        : _entryMenu(rowCtx, view, group, entry),
+                    onRemove: state == CollectionEntryState.invalid && !_selecting
                         ? () => _removeEntry(
                               view,
                               entry,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/data/forum/collection_edit_rules.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 
@@ -431,5 +432,113 @@ void main() {
     final json = jsonDecode(saveFile.readAsStringSync()) as Map<String, Object?>;
     final list = json['collections'] as List<Object?>;
     expect((list.single as Map<String, Object?>)['name'], '甲');
+  });
+
+  group('改名规则', () {
+    test('整名重设：模板含 {n}，序号从开始数字连续走', () {
+      const rule = CollectionRenameRule(replacement: '第{n}话', startNumber: 1);
+      expect(rule.apply('旧名字', 0), '第1话');
+      expect(rule.apply('旧名字', 11), '第12话');
+    });
+
+    test('补零宽度跟着「开始数字」框里的写法', () {
+      // 键入 01 → 两位
+      const padded =
+          CollectionRenameRule(replacement: '{n}', startNumber: 1, padWidth: 2);
+      expect(padded.apply('a', 0), '01');
+      expect(padded.apply('a', 9), '10');
+      // 不补零就是原样
+      const plain = CollectionRenameRule(replacement: '{n}', startNumber: 8);
+      expect(plain.apply('a', 0), '8');
+    });
+
+    test('参考图式拼接：模板不含 {n} 时按数字位置前后拼', () {
+      const after = CollectionRenameRule(replacement: '第话');
+      expect(after.apply('旧', 0), '第话1');
+      const before =
+          CollectionRenameRule(replacement: '第话', numberBefore: true);
+      expect(before.apply('旧', 0), '1第话');
+    });
+
+    test('正则替换：捕获组与 {n} 同时可用', () {
+      const rule = CollectionRenameRule(pattern: r'第(\d+)话', replacement: '第{n}话');
+      expect(rule.apply('第7话', 0), '第1话');
+      expect(rule.apply('第8话', 1), '第2话');
+
+      const keepGroup = CollectionRenameRule(pattern: r'(\d+)', replacement: r'卷$1-{n}');
+      // 只替换匹配到的那一段，前后的字保留
+      expect(keepGroup.apply('第7话', 2), '第卷7-3话');
+    });
+
+    test('非法正则不合法、模板为空不可用', () {
+      expect(const CollectionRenameRule(pattern: '(').patternValid, isFalse);
+      expect(const CollectionRenameRule(pattern: '(').isUsable, isFalse);
+      expect(const CollectionRenameRule(pattern: 'x').isUsable, isFalse);
+    });
+
+    test('预览取第一条算', () {
+      const rule = CollectionRenameRule(pattern: r'\d+', replacement: '{n}');
+      expect(rule.preview('第7话'), '第7话 → 第1话');
+    });
+  });
+
+  group('名字序号', () {
+    test('首个整数：ASCII / 全角 / 没有', () {
+      expect(ymNameNumber('第12话'), 12);
+      expect(ymNameNumber('第12话-2'), 12);
+      expect(ymNameNumber('第１２话'), 12);
+      expect(ymNameNumber('番外'), isNull);
+      expect(ymNameNumber(''), isNull);
+    });
+
+    test('排序：数值升序，无数字的排末尾并保持原相对次序，同值保持原序', () {
+      final sorted = ymSortEntriesByNumber(const <CollectionEntry>[
+        CollectionEntry(tid: 'a', title: '第3话'),
+        CollectionEntry(tid: 'b', title: '番外'),
+        CollectionEntry(tid: 'c', title: '第1话'),
+        CollectionEntry(tid: 'd', title: '第1话-2'),
+        CollectionEntry(tid: 'e', title: '作者贺图'),
+      ]);
+      expect(sorted.map((e) => e.tid), <String>['c', 'd', 'a', 'b', 'e']);
+    });
+  });
+
+  group('批量提交', () {
+    test('applyEdit 一次写回组顺序 / 组名 / 条目顺序 / 条目名', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g1 = store.byId(c.id)!.groups.first.id;
+      final g2 = store.addGroup(c.id, '番外')!;
+      store.addEntry(collectionId: c.id, tid: '1', title: '第1话', groupId: g1);
+      store.addEntry(collectionId: c.id, tid: '2', title: '第2话', groupId: g1);
+
+      store.applyEdit(c.id, <CollectionGroup>[
+        CollectionGroup(id: g2, name: '番外', entries: const <CollectionEntry>[
+          CollectionEntry(tid: '2', title: '第二话'),
+        ]),
+        CollectionGroup(id: g1, name: '正篇', entries: const <CollectionEntry>[
+          CollectionEntry(tid: '1', title: '第一话'),
+        ]),
+      ]);
+
+      final after = store.byId(c.id)!;
+      expect(after.groups.map((g) => g.id), <String>[g2, g1]);
+      expect(after.groups.first.name, '番外');
+      expect(after.flatEntries.map((e) => e.tid), <String>['2', '1']);
+      expect(after.flatEntries.first.title, '第二话');
+    });
+
+    test('removeEntries 批量移出只动结构', () {
+      final store = ForumCollectionStore.instance;
+      final tracks = ForumTrackStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '1', title: 'a');
+      store.addEntry(collectionId: c.id, tid: '2', title: 'b');
+      tracks.track(tid: '1', title: '帖子甲');
+
+      store.removeEntries(c.id, <String>{'1'});
+      expect(store.byId(c.id)!.flatEntries.map((e) => e.tid), <String>['2']);
+      expect(tracks.isTracked('1'), isTrue);
+    });
   });
 }

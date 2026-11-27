@@ -7,6 +7,8 @@ import 'package:yamibo_flutter/data/collection_prefs.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
+import 'package:yamibo_flutter/design/widgets/menu.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
 import 'package:yamibo_flutter/pages/shelf_page.dart';
 
@@ -202,6 +204,72 @@ void main() {
     expect(find.text('移除'), findsOneWidget);
     expect(find.text('第2话'), findsOneWidget);
     expect(find.text('共 2 条 · 还没开始读 · 1 条失效'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('批量编辑：改名后点保存才写回 store', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '11', title: '旧名', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    // 组名与条目名各一个输入框，条目那个在后面
+    await tester.enterText(find.byType(TextField).last, '第1话');
+    await tester.pumpAndSettle();
+
+    // 未保存时 store 不能变
+    expect(store.byId(c.id)!.flatEntries.single.title, '旧名');
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.flatEntries.single.title, '第1话');
+    await drain(tester);
+  });
+
+  testWidgets('批量编辑：组头圆圈全选整组，出现「已选 N 条」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    await tester.tap(find.bySemanticsLabel('全选分组「未分组」'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 条'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('内页：选择条目后底部条出现，移出仅动结构', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+    tracks.track(tid: '11', title: '帖子甲');
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    // 打开 ⋯ 菜单进选择模式
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择条目'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('第1话'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+
+    await tester.tap(find.text('移出'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      store.byId(c.id)!.flatEntries.map((e) => e.tid),
+      <String>['12'],
+    );
+    expect(tracks.isTracked('11'), isTrue);
     await drain(tester);
   });
 }

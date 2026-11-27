@@ -233,6 +233,8 @@ class YmCollectionEntryRow extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.onRemove,
+    this.selectionMode = false,
+    this.selected = false,
   });
 
   /// 合集内全局序号（1 起），渲染成两位数字。
@@ -243,6 +245,10 @@ class YmCollectionEntryRow extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onRemove;
+
+  /// 选择模式：行首多一枚勾选圈，点行只勾选、不打开帖子。
+  final bool selectionMode;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -260,6 +266,10 @@ class YmCollectionEntryRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
+            if (selectionMode) ...[
+              _MarkDot(selected: selected, onTap: onTap),
+              const SizedBox(width: 10),
+            ],
             SizedBox(
               width: 24,
               child: Text(
@@ -326,6 +336,36 @@ class YmCollectionEntryRow extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 选择模式的行首勾选圈（与批量编辑页的样式同族）。
+class _MarkDot extends StatelessWidget {
+  const _MarkDot({required this.selected, this.onTap});
+
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? c.brand : Colors.transparent,
+          border: Border.all(
+            color: selected ? c.brand : c.text3,
+            width: selected ? 0 : 1.5,
+          ),
+        ),
+        child: selected ? Icon(Icons.check, size: 14, color: Colors.white) : null,
       ),
     );
   }

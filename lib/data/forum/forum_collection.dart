@@ -849,6 +849,40 @@ class ForumCollectionStore extends ChangeNotifier {
     return false;
   }
 
+  /// 批量编辑页的提交口：组顺序、组名、条目顺序与条目名一次写回。
+  ///
+  /// 编辑页在内存里拿着草稿，点「保存」才走这里，所以只会有一次通知与一次落盘。
+  /// 组 id 以传入的为准（编辑页不会新增 / 删除组），折叠状态里指向已不存在的组会被清掉。
+  void applyEdit(String collectionId, List<CollectionGroup> groups) {
+    _replace(collectionId, (c) {
+      final ids = <String>{for (final g in groups) g.id};
+      return c.copyWith(
+        groups: groups,
+        collapsedGroupIds: <String>{
+          for (final id in c.collapsedGroupIds)
+            if (ids.contains(id)) id,
+        },
+      );
+    });
+  }
+
+  /// 批量移出（内页选择模式用）。只动结构，进度与追帖一律不动。
+  void removeEntries(String collectionId, Set<String> tids) {
+    if (tids.isEmpty) return;
+    _replace(collectionId, (c) => c.copyWith(
+          groups: <CollectionGroup>[
+            for (final g in c.groups)
+              g.copyWith(
+                entries: <CollectionEntry>[
+                  for (final e in g.entries)
+                    if (!tids.contains(e.tid)) e,
+                ],
+              ),
+          ],
+        ));
+    _invalid.remove(collectionId);
+  }
+
   /* --------------------------- 失效（运行期） --------------------------- */
 
   /// 写入失效判定结果（不落盘）。判定来源是「这个 tid 在本地打不开」。

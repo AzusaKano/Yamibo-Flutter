@@ -5,16 +5,208 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../data/collection_prefs.dart';
+import '../../data/forum/collection_edit_rules.dart';
 import '../../data/forum/forum_collection.dart';
 import '../../data/forum/forum_collection_probe.dart';
 import '../../data/native_bridge.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
+import '../../design/pressable.dart';
+import '../../design/widgets/chip.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/rows.dart';
 import '../../design/widgets/sheet.dart';
 import '../../design/widgets/toast.dart';
+
+
+/* --------------------------- 批量编辑：移动到分组 --------------------------- */
+
+/// 选一个目标分组。返回组 id，取消返回 null。
+///
+/// 组列表由调用方给（批量编辑页传的是**草稿**里的组名与条数，
+/// 不然刚改过还没保存的组名在弹层里会显示旧的）。
+Future<String?> showCollectionMoveTargetSheet(
+  BuildContext context, {
+  required List<({String id, String name, int count})> groups,
+  required int count,
+}) {
+  return showYmSheet<String>(
+    context,
+    builder: (ctx) => _SheetBody(
+      children: [
+        YmSheetHeader(title: '移动到分组', subtitle: '已选 $count 条，追加到所选分组的末尾'),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+          ),
+          child: SingleChildScrollView(
+            child: YmCardList(
+              margin: EdgeInsets.zero,
+              children: [
+                for (final g in groups)
+                  Builder(
+                    builder: (rowCtx) => YmActionRow(
+                      title: g.name.isEmpty ? '未分组' : g.name,
+                      value: '共 ${g.count} 条',
+                      onTap: () => Navigator.of(rowCtx).pop(g.id),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/* --------------------------- 批量编辑：正则改名 --------------------------- */
+
+/// 正则改名的弹层。返回规则，取消返回 null。
+///
+/// 规则只描述「怎么算新名字」，套用到哪几条由调用方决定 —— 弹层不碰数据。
+Future<CollectionRenameRule?> showCollectionRenameSheet(
+  BuildContext context, {
+  required List<String> samples,
+  required int count,
+}) {
+  final pattern = TextEditingController();
+  final replacement = TextEditingController();
+  final start = TextEditingController(text: '1');
+  var numberBefore = false;
+
+  CollectionRenameRule ruleOf() => CollectionRenameRule(
+        pattern: pattern.text.trim(),
+        replacement: replacement.text,
+        startNumber: int.tryParse(start.text.trim()) ?? 1,
+        numberBefore: numberBefore,
+      );
+
+  return showYmSheet<CollectionRenameRule>(
+    context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final rule = ruleOf();
+        final sample = samples.isEmpty ? '' : samples.first;
+        final preview = rule.preview(sample);
+        return _SheetBody(
+          children: [
+            YmSheetHeader(title: '批量改名', subtitle: '作用于已选的 $count 条，按列表顺序编号'),
+            _RuleRow(
+              label: '匹配',
+              child: YmSheetInput(
+                controller: pattern,
+                hint: '正则，如 第(\\d+)话；留空 = 整名替换',
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            if (!rule.patternValid)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 6, 0, 0),
+                child: Text(
+                  '正则写错了，检查括号与转义。',
+                  style: TextStyle(
+                    fontSize: YmFont.small12,
+                    color: YmScope.of(ctx).colors.danger,
+                  ),
+                ),
+              ),
+            _RuleRow(
+              label: '替换为',
+              child: YmSheetInput(
+                controller: replacement,
+                hint: r'如 第{n}话；{n} 是序号，$1 是捕获组',
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            _RuleRow(
+              label: '开始数字',
+              child: YmSheetInput(
+                controller: start,
+                hint: '1',
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                children: [
+                  Text(
+                    '数字位置',
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      color: YmScope.of(ctx).colors.text2,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  for (final before in <bool>[true, false]) ...[
+                    YmChip(
+                      style: YmChipStyle.line,
+                      pressKind: YmPressKind.solid,
+                      label: before ? '名称之前' : '名称之后',
+                      active: numberBefore == before,
+                      onTap: () => setState(() => numberBefore = before),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            if (preview.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  preview,
+                  style: TextStyle(
+                    fontSize: YmFont.small12,
+                    height: 1.5,
+                    color: YmScope.of(ctx).colors.text3,
+                  ),
+                ),
+              ),
+            _SheetActions(
+              cancelText: '取消',
+              confirmText: '应用',
+              confirmEnabled: rule.isUsable,
+              onCancel: () => Navigator.of(ctx).pop(),
+              onConfirm: () => Navigator.of(ctx).pop(rule),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// 规则弹层里的一行：左侧固定标签 + 右侧输入框。
+class _RuleRow extends StatelessWidget {
+  const _RuleRow({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: YmFont.small12, color: c.text2),
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
 
 /* ------------------------------ 公共壳 ------------------------------ */
 
@@ -42,9 +234,11 @@ class _SheetBody extends StatelessWidget {
   }
 }
 
-/// 弹层里的单行输入框（44 高、`inputOnBg`、`YmRadius.ctrl`、body14）。
-class _YmInput extends StatelessWidget {
-  const _YmInput({
+/// 弹层里的输入框（44 高、`inputOnCard`、`YmRadius.ctrl`、body14）。
+/// 编辑页与弹层共用，别各写一份。
+class YmSheetInput extends StatelessWidget {
+  const YmSheetInput({
+    super.key,
     required this.controller,
     required this.hint,
     this.maxLines = 1,
@@ -157,7 +351,7 @@ Future<String?> showCollectionNameSheet(
       builder: (ctx, setState) => _SheetBody(
         children: [
           YmSheetHeader(title: title, subtitle: subtitle),
-          _YmInput(
+          YmSheetInput(
             controller: controller,
             hint: hint,
             maxLines: maxLines,
@@ -326,7 +520,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
           YmSheetHeader(title: '从文件导入', subtitle: '粘贴导出的 JSON，或直接粘帖子链接'),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 180),
-            child: _YmInput(
+            child: YmSheetInput(
               controller: controller,
               hint: '{"schema":"yamibo.collection/2", …}',
               maxLines: 8,
