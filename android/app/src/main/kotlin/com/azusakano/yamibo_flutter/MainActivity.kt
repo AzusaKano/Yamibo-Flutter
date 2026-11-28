@@ -1,7 +1,13 @@
 package com.azusakano.yamibo_flutter
 
+import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -22,6 +28,9 @@ import io.flutter.plugin.common.MethodChannel
  *   本机 NDK 是元数据桩 ⇒ Cookie 落盘自己取目录，用 dart:io 写。
  * - `shareText`：拉起系统分享面板（不引第三方插件，一个 Intent 就够）。
  * - `openUrl`：用系统浏览器打开链接（帖子页「在浏览器打开」）。
+ * - `exportFile`：把一段文本写成文件放进系统的「下载/Yamibo」。Android 10+ 走
+ *   MediaStore，**不需要任何权限**；9 及以下才要 WRITE_EXTERNAL_STORAGE。
+ * - `pickTextFile`：拉起系统文件选择器（SAF，零权限），读回文本内容。
  * - `ym/system_ui` 的 `setSystemBarsHidden`：阅读器沉浸全屏（API 36 上 Flutter 的
  *   `SystemUiMode` 走废弃 flag，会被系统忽略，必须用 WindowInsetsController）。
  *
@@ -74,6 +83,40 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         } else {
                             result.success(openUrl(url))
+                        }
+                    }
+                    // 写文件到「下载/Yamibo」。返回 {ok, path, error}：
+                    // error = "permission" 表示 9 及以下没给存储权限，调用方给提示。
+                    "exportFile" -> {
+                        val name = call.argument<String>("name").orEmpty()
+                        val content = call.argument<String>("content").orEmpty()
+                        val mime = call.argument<String>("mime").orEmpty()
+                        result.success(exportToDownloads(name, content, mime))
+                    }
+                    // 系统文件选择器（零权限）。选中后把文本内容回传；取消返回 null。
+                    "pickTextFile" -> {
+                        if (pendingPick != null) {
+                            pendingPick?.success(null)
+                            pendingPick = null
+                        }
+                        pendingPick = result
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf(
+                                        "application/json",
+                                        "text/plain",
+                                        "application/octet-stream",
+                                    ),
+                                )
+                            }
+                            startActivityForResult(intent, PICK_REQUEST)
+                        } catch (e: Throwable) {
+                            pendingPick = null
+                            result.error("launch", e.message, null)
                         }
                     }
                     else -> result.notImplemented()
@@ -145,6 +188,122 @@ class MainActivity : FlutterActivity() {
             true
         } catch (e: Throwable) {
             false
+        }
+    }
+
+    /** 文件选择器的回调载体：一次只允许有一个待回。 */
+    private var pendingPick: MethodChannel.Result? = null
+
+    /**
+     * 文件选择器的结果。`FlutterActivity` 继承的是 Activity 而不是
+     * ComponentActivity，用不了 `registerForActivityResult`，所以走
+     * `startActivityForResult` + 这个回调（API 30 起标记废弃，但行为稳定）。
+     */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_REQUEST || pendingPick == null) return
+        val pending = pendingPick
+        pendingPick = null
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (uri == null) {
+            pending?.success(null)
+            return
+        }
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.size > MAX_IMPORT_BYTES) {
+                pending?.success(null)
+            } else {
+                pending?.success(String(bytes, Charsets.UTF_8))
+            }
+        } catch (e: Throwable) {
+            pending?.error("read", e.message, null)
+        }
+    }
+
+    /**
+     * 写文件到公共「下载」目录下的 Yamibo 里。
+     *
+     * Android 10+ 走 MediaStore（分区存储下的正路），不申请任何权限；
+     * 9 及以下直接写公共目录，需要 WRITE_EXTERNAL_STORAGE，没有就先申请并回
+     * `permission`，让用户点第二次。
+     *
+     * 重名不覆盖：MediaStore 由系统顺延，老系统自己加 `(1) (2)`。
+     */
+    private fun exportToDownloads(
+        name: String,
+        content: String,
+        mime: String,
+    ): Map<String, Any?> {
+        if (name.isEmpty()) return mapOf("ok" to false, "error" to "name")
+        val type = mime.ifEmpty { "application/json" }
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        val relDir = Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_SUBDIR
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, type)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return mapOf("ok" to false, "error" to "insert")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                // 系统可能把同名文件改成 "xxx (1).json"，报真实名字回去。
+                val actual = queryDisplayName(uri) ?: name
+                mapOf("ok" to true, "path" to "$relDir/$actual")
+            } else {
+                if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        STORAGE_REQUEST,
+                    )
+                    return mapOf("ok" to false, "error" to "permission")
+                }
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    DOWNLOAD_SUBDIR,
+                )
+                dir.mkdirs()
+                var target = File(dir, name)
+                var i = 1
+                while (target.exists()) {
+                    val base = name.substringBeforeLast('.', name)
+                    val ext = name.substringAfterLast('.', "")
+                    val suffix = if (ext.isEmpty()) "$base ($i)" else "$base ($i).$ext"
+                    target = File(dir, suffix)
+                    i += 1
+                }
+                target.writeBytes(bytes)
+                mapOf("ok" to true, "path" to target.absolutePath)
+            }
+        } catch (e: Throwable) {
+            mapOf("ok" to false, "error" to (e.message ?: "io"))
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (e: Throwable) {
+            null
         }
     }
 
@@ -250,5 +409,11 @@ class MainActivity : FlutterActivity() {
         const val SYSTEM_UI_CHANNEL = "ym/system_ui"
         const val DOWNLOAD_CHANNEL = "ym/download_foreground"
         const val NOTIFICATION_REQUEST = 1001
+        const val STORAGE_REQUEST = 1002
+        const val PICK_REQUEST = 1003
+        const val DOWNLOAD_SUBDIR = "Yamibo"
+
+        /** 导入文件的大小上限：合集 JSON 只有几 KB，超过这个数一律当垃圾。 */
+        const val MAX_IMPORT_BYTES = 4 * 1024 * 1024
     }
 }

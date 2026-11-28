@@ -2,7 +2,8 @@ import 'package:flutter/services.dart';
 
 /// 原生桥（`MainActivity.kt` 的 `ym/native` 通道）。
 ///
-/// 三个用途都在 Kotlin 侧注释里写明了：读 WebView Cookie、清 WebView Cookie、取私有目录。
+/// 用途在 Kotlin 侧注释里写明：读 / 清 WebView Cookie、取私有目录、分享文本、
+/// 打开浏览器、导出文件到「下载」、选文件读回。
 /// 全部走 try/catch 降级：单元测试 / 桌面端没有这个通道，拿不到就当「没有」，不抛给页面。
 class YmNative {
   YmNative._();
@@ -66,6 +67,44 @@ class YmNative {
       return v ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// 把一段文本写成文件放进系统的「下载/Yamibo/」。
+  ///
+  /// Android 10+ 走 MediaStore，不需要任何权限；9 及以下要存储权限，没给时
+  /// 返回 `error = 'permission'`（权限框已弹出，用户点第二次即可）。
+  /// 重名不覆盖，系统会顺延成 `xxx (1).json`。
+  static Future<({bool ok, String path, String error})> exportFile({
+    required String name,
+    required String content,
+    String mime = 'application/json',
+  }) async {
+    if (name.isEmpty || content.isEmpty) {
+      return (ok: false, path: '', error: 'empty');
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, Object?>('exportFile', {
+        'name': name,
+        'content': content,
+        'mime': mime,
+      });
+      return (
+        ok: raw?['ok'] == true,
+        path: (raw?['path'] as String?) ?? '',
+        error: (raw?['error'] as String?) ?? '',
+      );
+    } catch (_) {
+      return (ok: false, path: '', error: 'missing');
+    }
+  }
+
+  /// 拉起系统文件选择器读一个文本文件（SAF，零权限）。取消 / 读失败返回 null。
+  static Future<String?> pickTextFile() async {
+    try {
+      return await _channel.invokeMethod<String>('pickTextFile');
+    } catch (_) {
+      return null;
     }
   }
 

@@ -356,4 +356,30 @@ void main() {
     expect(find.text('第7话 → 1'), findsOneWidget);
     await drain(tester);
   });
+
+  testWidgets('导入面板：有「从文件选择」，通道缺失时留在面板不走', (tester) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('从文件选择'), findsOneWidget);
+    expect(find.text('从文件导入'), findsOneWidget);
+
+    // 测试环境没有原生通道：选文件返回 null，面板不该关。
+    await tester.tap(find.text('从文件选择'));
+    await tester.pumpAndSettle();
+    expect(find.text('从文件导入'), findsOneWidget);
+    await drain(tester);
+  });
 }

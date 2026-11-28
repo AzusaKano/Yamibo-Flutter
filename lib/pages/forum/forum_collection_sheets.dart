@@ -502,16 +502,40 @@ String _nameOf(Collection c) => c.name.isEmpty ? '未命名合集' : c.name;
 
 /// 导出只导结构：不含进度、不含 uid、不含缓存图、不含本地 id。
 ///
-/// 落两处：本机目录一份 `.json`（`ym_collections/<名字>.json`），同时把同一份
-/// 文本交给系统分享 —— 没有文件选择器，分享是把内容送出去的唯一通道。
+/// 落到系统的「下载/Yamibo/<合集名>.json」：Android 10+ 走 MediaStore，不需要权限。
+/// 写不进去（老系统拒了存储权限、通道缺失）时退回「私有目录 + 系统分享」，
+/// 保证内容至少能送出去。
 Future<void> exportCollection(BuildContext context, Collection c) async {
   final data = const YamiboCollectionCodec().encode(c);
   final json = const JsonEncoder.withIndent('  ').convert(data);
+  final fileName = '${_safeFileName(_nameOf(c))}.json';
+
+  final saved = await YmNative.exportFile(name: fileName, content: json);
+  if (!context.mounted) return;
+  if (saved.ok) {
+    await showYmAlert(
+      context,
+      title: '已导出',
+      content: '已保存到「${saved.path}」。',
+    );
+    return;
+  }
+  if (saved.error == 'permission') {
+    await showYmAlert(
+      context,
+      title: '需要存储权限',
+      content: '这台机器（Android 9 及以下）往「下载」写文件要存储权限。'
+          '授权后再导出一次即可。',
+    );
+    return;
+  }
+
+  // 兜底：写进应用自己的目录，再把同一份文本交给系统分享。
   final dir = await YmNative.filesDir();
   var path = '';
   if (dir != null && dir.isNotEmpty) {
     final file = File('$dir${Platform.pathSeparator}ym_collections'
-        '${Platform.pathSeparator}${_safeFileName(_nameOf(c))}.json');
+        '${Platform.pathSeparator}$fileName');
     try {
       await file.parent.create(recursive: true);
       await file.writeAsString(json, flush: true);
@@ -543,19 +567,44 @@ String _safeFileName(String name) {
 /// 判重只看名字（剥副本后缀后比较）：同名弹 T21 让用户确认「仍要新建副本」；
 /// 名字不同但内容一样 → 照常导入。**永远新建副本，绝不覆盖。**
 Future<void> showCollectionImportSheet(BuildContext context) async {
-  // 预填：剪贴板里已经是合集 JSON 或一串帖子链接时直接填进输入框，
-  // 别的内容不填（避免把无关文本塞进面板）。
-  final pasted = await ymReadClipboardText();
-  if (!context.mounted) return;
-  final controller = TextEditingController(
-    text: _looksLikeImport(pasted) ? pasted.trim() : '',
-  );
+  final controller = TextEditingController();
+  // 剪贴板预填放在面板打开之后：先开面板，读到了再补进去。
+  // 打开前先 await 剪贴板会把面板卡住（读不到就一直不开）。
+  var askedClipboard = false;
   final input = await showYmSheet<String>(
     context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => _SheetBody(
+      builder: (ctx, setState) {
+        if (!askedClipboard) {
+          askedClipboard = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
+            final pasted = await ymReadClipboardText();
+            if (!ctx.mounted) return;
+            if (controller.text.isNotEmpty) return;
+            // 只填「像导入物」的内容：合集 JSON，或能认出 tid 的链接。
+            if (!_looksLikeImport(pasted)) return;
+            setState(() => controller.text = pasted.trim());
+          });
+        }
+        return _SheetBody(
         children: [
-          YmSheetHeader(title: '从文件导入', subtitle: '粘贴导出的 JSON，或直接粘帖子链接'),
+          YmSheetHeader(title: '从文件导入', subtitle: '选一个导出的 JSON，或直接粘帖子链接'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: YmButton(
+              label: '从文件选择',
+              kind: YmButtonKind.tint,
+              expanded: true,
+              icon: Icons.folder_open,
+              onTap: () async {
+                final text = await YmNative.pickTextFile();
+                if (!ctx.mounted) return;
+                // 取消 / 空文件 / 读失败都留在面板里，不打断粘贴这条路。
+                if (text == null || text.trim().isEmpty) return;
+                Navigator.of(ctx).pop(text);
+              },
+            ),
+          ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 180),
             child: YmSheetInput(
@@ -574,7 +623,8 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
             onConfirm: () => Navigator.of(ctx).pop(controller.text.trim()),
           ),
         ],
-      ),
+      );
+      },
     ),
   );
   if (input == null || input.isEmpty || !context.mounted) return;
@@ -684,8 +734,13 @@ String ymCollectionSubtitle(CollectionSummary summary) => summary.subtitle;
 
 /// 读剪贴板纯文本。导入面板打开时用它预填。
 Future<String> ymReadClipboardText() async {
-  final data = await Clipboard.getData(Clipboard.kTextPlain);
-  return data?.text ?? '';
+  try {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    return data?.text ?? '';
+  } catch (_) {
+    // 剪贴板不可用（无通道 / 系统拒绝）时当作空，不影响手动粘贴。
+    return '';
+  }
 }
 
 /// 开关当前状态（供书架 / 帖子页判断入口是否出现）。
