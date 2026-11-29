@@ -608,7 +608,8 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('检查中：顶栏换成「检查中 1/1」，⋯ 不可点', (tester) async {
+  testWidgets('检查中：副行显示进度，⋯ 仍在，菜单里「检查更新」灰显挡住重复触发',
+      (tester) async {
     final store = ForumCollectionStore.instance;
     final c = store.createCollection(name: '甲');
     store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
@@ -624,14 +625,29 @@ void main() {
     // 闸门没放行：检查一直停在第一条规则上
     await tester.pumpAndSettle();
 
-    expect(find.text('检查中 1/1'), findsOneWidget);
-    expect(find.byType(YmMenuIconTrigger), findsNothing);
+    // 进度写在副行，标题与 ⋯ 都不动
+    expect(find.text('正在检查 1/1'), findsOneWidget);
+    expect(find.text('空合集'), findsNothing);
+    expect(find.byType(YmMenuIconTrigger), findsOneWidget);
 
+    // 菜单照常能开，只是「检查更新」这一行灰着并说明原因
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('正在检查…'), findsOneWidget);
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(checker.calls, 1, reason: '检查中再点一次不发请求');
+
+    // 关上菜单，放行闸门
+    await tester.tapAt(const Offset(10, 700));
+    await tester.pumpAndSettle();
     checker.gate!.complete(const CollectionUpdateResult());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
+
     expect(find.text('已是最新'), findsOneWidget);
-    expect(find.byType(YmMenuIconTrigger), findsOneWidget);
+    expect(find.text('空合集'), findsOneWidget, reason: '副行回到原本的副行');
+    expect(find.textContaining('正在检查'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await drain(tester);
   });

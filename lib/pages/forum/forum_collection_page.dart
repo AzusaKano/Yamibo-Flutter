@@ -123,10 +123,13 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
               ),
             ),
             // 两行常驻、顺序固定：没有规则时只灰掉「检查更新」，不藏入口。
+            // 检查期间也灰着：挡住重复触发，并说明为什么点不动。
             YmMenuItemData(
               label: '检查更新',
-              enabled: collection.updateRules.isNotEmpty,
-              description: collection.updateRules.isEmpty ? '先设置更新规则' : null,
+              enabled: collection.updateRules.isNotEmpty && !_checking,
+              description: collection.updateRules.isEmpty
+                  ? '先设置更新规则'
+                  : (_checking ? '正在检查…' : null),
               onTap: () => _checkUpdate(collection),
             ),
             YmMenuItemData(
@@ -547,7 +550,12 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
               YmTopBar(
                 leading: const YmBackButton(),
                 title: collection.name.isEmpty ? '未命名合集' : collection.name,
-                subtitle: summary.subtitle,
+                // 检查期间副行临时让给进度：这里报的是「正在发生什么」，
+                // 检查结束就回到「共 N 条 · 读到 X」。
+                subtitle: _checking
+                    ? '正在检查 ${_checkingDone < 1 ? 1 : _checkingDone}'
+                        '/$_checkingTotal'
+                    : summary.subtitle,
                 trailing: _selecting
                     ? YmTopBarAction(
                         label: '取消',
@@ -556,19 +564,11 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                           _selected.clear();
                         }),
                       )
-                    : _checking
-                        // 检查期间 ⋯ 换成只读进度，点不动。
-                        ? YmTopBarAction(
-                            label: '检查中 '
-                                '${_checkingDone < 1 ? 1 : _checkingDone}'
-                                '/$_checkingTotal',
-                            enabled: false,
-                          )
-                        : YmMenuIconTrigger(
-                            key: _menuKey,
-                            isOpen: _menuOpen,
-                            onTap: _openMenu,
-                          ),
+                    : YmMenuIconTrigger(
+                        key: _menuKey,
+                        isOpen: _menuOpen,
+                        onTap: _openMenu,
+                      ),
               ),
               Expanded(
                 child: Stack(
