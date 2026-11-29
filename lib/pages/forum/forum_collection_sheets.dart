@@ -15,6 +15,7 @@ import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
 import '../../design/pressable.dart';
 import '../../design/widgets/chip.dart';
+import '../../design/widgets/fields.dart';
 import '../../design/widgets/glyph.dart';
 import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/lists.dart';
@@ -576,8 +577,14 @@ Future<CollectionUpdateRuleEdit?> showCollectionUpdateRuleSheet(
             ),
             _RuleRow(
               label: '追加到',
-              child: _SheetSelectBox(
-                label: _updateGroupLabel(collection, targetId),
+              child: YmPickerField(
+                value: _updateGroupLabel(collection, targetId),
+                placeholder: '第一个分组',
+                // 规则目标组这一格带一枚下箭头：资产的选择壳没有这一位，
+                // 登记为例外 EU-1（理由见资产核对报告）。
+                trailing: YmGlyph.lineExpandChevron(
+                  color: YmScope.of(ctx).colors.text2,
+                ),
                 onTap: () async {
                   final picked = await _pickUpdateTarget(ctx, collection);
                   if (picked == null || !ctx.mounted) return;
@@ -844,50 +851,6 @@ class _SheetTextAction extends StatelessWidget {
     );
   }
 }
-
-/// 「追加到」那一格：看起来像输入框，点开是选择弹层。
-class _SheetSelectBox extends StatelessWidget {
-  const _SheetSelectBox({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = YmScope.of(context).colors;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 46),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: c.inputOnCard,
-          borderRadius: BorderRadius.circular(YmRadius.ctrl),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: YmFont.body14,
-                  height: 1.3,
-                  color: c.text,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            YmGlyph.lineExpandChevron(color: c.text2),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 
 /* ------------------------------ 导出 ------------------------------ */
 
