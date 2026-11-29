@@ -20,6 +20,7 @@ import '../../design/widgets/toast.dart';
 import '../../design/widgets/top_bar.dart';
 import '../routes.dart' show ymPush;
 import 'forum_collection_edit_page.dart';
+import 'forum_collection_info_page.dart';
 import 'forum_collection_sheets.dart';
 import 'forum_thread_page.dart' show ForumThreadPage;
 
@@ -103,12 +104,11 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
         YmMenuSection(
           items: [
             YmMenuItemData(
-              label: '改合集名',
-              onTap: () => _renameCollection(collection),
-            ),
-            YmMenuItemData(
-              label: '改简介',
-              onTap: () => _editIntro(collection),
+              label: '修改信息',
+              onTap: () => ymPush(
+                context,
+                ForumCollectionInfoPage(collectionId: collection.id),
+              ),
             ),
             YmMenuItemData(
               label: '新建分组',
@@ -157,31 +157,6 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
       semanticLabel: '合集操作',
     );
     if (mounted) setState(() => _menuOpen = false);
-  }
-
-  Future<void> _renameCollection(Collection collection) async {
-    final name = await showCollectionNameSheet(
-      context,
-      title: '改合集名',
-      initial: collection.name,
-      confirmText: '保存',
-      hint: '合集名',
-    );
-    if (name == null) return;
-    ForumCollectionStore.instance.rename(collection.id, name);
-  }
-
-  Future<void> _editIntro(Collection collection) async {
-    final intro = await showCollectionNameSheet(
-      context,
-      title: '改简介',
-      initial: collection.intro,
-      confirmText: '保存',
-      hint: '一句说明（可留空）',
-      maxLines: 3,
-    );
-    if (intro == null) return;
-    ForumCollectionStore.instance.setIntro(collection.id, intro);
   }
 
   Future<void> _newGroup(Collection collection) async {

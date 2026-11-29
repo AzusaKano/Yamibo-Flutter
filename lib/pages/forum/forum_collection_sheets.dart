@@ -289,6 +289,7 @@ class YmSheetInput extends StatelessWidget {
     this.maxLines = 1,
     this.minLines,
     this.onChanged,
+    this.autofocus = true,
   });
 
   final TextEditingController controller;
@@ -296,6 +297,9 @@ class YmSheetInput extends StatelessWidget {
   final int maxLines;
   final int? minLines;
   final ValueChanged<String>? onChanged;
+
+  /// 弹层里是唯一输入项，默认抢焦点；页面里同款输入框并排多个时要关掉。
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +310,7 @@ class YmSheetInput extends StatelessWidget {
     final multiline = maxLines > 1;
     final field = TextField(
       controller: controller,
-      autofocus: true,
+      autofocus: autofocus,
       maxLines: maxLines,
       minLines: minLines,
       onChanged: onChanged,

@@ -942,6 +942,21 @@ class ForumCollectionStore extends ChangeNotifier {
   void setKind(String collectionId, String kind) =>
       _replace(collectionId, (c) => c.copyWith(kind: kind.trim()));
 
+  /// 名称 / 简介 / 类型一次写回（修改信息页用）。
+  ///
+  /// 只写一遍：一次通知、一次落盘，三样里只有改动过的会变。
+  void setInfo(
+    String collectionId, {
+    required String name,
+    required String intro,
+    required String kind,
+  }) =>
+      _replace(collectionId, (c) => c.copyWith(
+            name: name.trim(),
+            intro: intro.trim(),
+            kind: kind.trim(),
+          ));
+
   /// 记一次「检查成功完成」。
   ///
   /// 不碰 `updatedAt`：检查是读站点的行为，不该让合集在书架上跳到最前面。

@@ -15,9 +15,12 @@ import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
+import 'package:yamibo_flutter/design/widgets/top_bar.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_info_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_sheets.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
+import 'package:yamibo_flutter/pages/routes.dart' show ymPush;
 import 'package:yamibo_flutter/pages/shelf_page.dart';
 
 void main() {
@@ -381,6 +384,107 @@ void main() {
     await tester.tap(find.text('从文件选择'));
     await tester.pumpAndSettle();
     expect(find.text('从文件导入'), findsOneWidget);
+    await drain(tester);
+  });
+
+  /* ------------------------------ 修改信息 ------------------------------ */
+
+  testWidgets('菜单：「改合集名」「改简介」合并成一行「修改信息」', (tester) async {
+    final c = ForumCollectionStore.instance.createCollection(name: '甲');
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('修改信息'), findsOneWidget);
+    expect(find.text('改合集名'), findsNothing);
+    expect(find.text('改简介'), findsNothing);
+    await drain(tester);
+  });
+
+  /// 当前页保存后会 `pop`，所以修改信息页要走一次真实推入，不能挂在根路由上。
+  Future<void> pumpInfoPage(WidgetTester tester, String collectionId) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => ymPush(
+                ctx,
+                ForumCollectionInfoPage(collectionId: collectionId),
+              ),
+              child: const Text('打开修改信息'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开修改信息'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('修改信息页：名称 / 简介 / 类型一次保存', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '旧名');
+    await pumpInfoPage(tester, c.id);
+
+    await tester.enterText(find.byType(TextField).at(0), '新名');
+    await tester.enterText(find.byType(TextField).at(1), '一句说明');
+    await tester.tap(find.text('漫画'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final after = store.byId(c.id)!;
+    expect(after.name, '新名');
+    expect(after.intro, '一句说明');
+    expect(after.kind, '漫画');
+    expect(find.text('打开修改信息'), findsOneWidget, reason: '保存后回到上一页');
+    await drain(tester);
+  });
+
+  testWidgets('类型：点「自定义」才出输入框，未知值原样保留并能再编辑', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    await pumpInfoPage(tester, c.id);
+
+    // 名称 + 简介两个输入框；自定义没点开就没有第三个
+    expect(find.byType(TextField), findsNWidgets(2));
+    await tester.tap(find.text('自定义'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNWidgets(3));
+
+    await tester.enterText(find.byType(TextField).last, '广播剧');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.kind, '广播剧', reason: '不在预设里的值原样存');
+
+    // 再进来：自定义是展开的，输入框里是上次写的值
+    await pumpInfoPage(tester, c.id);
+    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.text('广播剧'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('类型：预设点第二次取消；有改动返回先问「放弃修改」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.setKind(c.id, '小说');
+    await pumpInfoPage(tester, c.id);
+
+    // 再点一次同一条预设 = 取消
+    await tester.tap(find.text('小说'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(YmBackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃修改'), findsOneWidget);
+    await tester.tap(find.text('放弃'));
+    await tester.pumpAndSettle();
+
+    expect(store.byId(c.id)!.kind, '小说', reason: '放弃之后不写回');
+    expect(find.text('打开修改信息'), findsOneWidget);
     await drain(tester);
   });
 
