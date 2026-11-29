@@ -627,22 +627,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     // 列表头三块：类型（只读小片）/ 简介 / 上次检查。空的一律不画占位。
     final kind = view.kind.trim();
     final meta = <Widget>[
-      if (kind.isNotEmpty)
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: c.brandTint,
-            borderRadius: BorderRadius.circular(YmRadius.pill),
-          ),
-          child: Text(
-            kind,
-            style: TextStyle(
-              fontSize: YmFont.micro11,
-              fontWeight: FontWeight.w700,
-              color: c.brandInk,
-            ),
-          ),
-        ),
+      if (kind.isNotEmpty) YmTag(kind, brand: true),
       if (view.intro.isNotEmpty)
         Text(
           view.intro,

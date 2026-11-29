@@ -11,6 +11,7 @@ import '../../data/forum/forum_collection_probe.dart';
 import '../../data/forum/forum_collection_update.dart';
 import '../../data/native_bridge.dart';
 import '../../design/theme.dart';
+import '../../design/text_scale.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
 import '../../design/pressable.dart';
@@ -345,7 +346,13 @@ class YmSheetInput extends StatelessWidget {
       ),
       // Align 居中：定高盒子里 Container 会把 TextField 顶到上沿（单行时看起来
       // 「文字偏高」），资产件也是用 Align + contentPadding 0 表达到中。
-      child: multiline ? field : Align(alignment: Alignment.centerLeft, child: field),
+      // 定高件要钳字号（资产 `SlateInput` 同口径）：系统字号拉满会把这 46 撑破。
+      child: multiline
+          ? YmTextScale.clampFixed(child: field)
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: YmTextScale.clampFixed(child: field),
+            ),
     );
   }
 }

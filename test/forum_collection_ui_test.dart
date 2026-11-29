@@ -488,6 +488,39 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('定高输入框：系统字号拉到 3 倍，盒子仍是 46 高', (tester) async {
+    final controller = TextEditingController(text: '若能成为你');
+    await pumpPage(
+      tester,
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 800),
+          textScaler: TextScaler.linear(3),
+        ),
+        child: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              // 与弹层里的用法一致：竖排里由内容定高，不是被父级拉满。
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  YmSheetInput(
+                    controller: controller,
+                    hint: '合集名',
+                    autofocus: false,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(YmSheetInput)).height, 46);
+    await drain(tester);
+  });
+
   /* ------------------------------ 检查更新 ------------------------------ */
 
   testWidgets('菜单两行常驻：无规则时「检查更新」灰显，点了不发请求', (tester) async {

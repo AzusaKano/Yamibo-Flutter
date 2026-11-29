@@ -154,16 +154,16 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                       children: [
                         _label('名称', c),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 7),
                         YmSheetInput(
                           controller: _name,
                           hint: '合集名，可留空',
                           autofocus: false,
                           onChanged: (_) => setState(() {}),
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 14),
                         _label('简介', c),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 7),
                         YmSheetInput(
                           controller: _intro,
                           hint: '一句说明（可留空）',
@@ -172,9 +172,9 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
                           autofocus: false,
                           onChanged: (_) => setState(() {}),
                         ),
-                        const SizedBox(height: 18),
+                        const SizedBox(height: 14),
                         _label('类型', c),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 7),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -217,6 +217,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
 
   Widget _label(String text, YmColors colors) => Text(
         text,
-        style: TextStyle(fontSize: YmFont.small12, color: colors.text2),
+        // 资产 `SlateField` 的表单标签：13·700，「标签到框」7。
+        style: colors.sub13Strong.copyWith(color: colors.text2, height: 1.3),
       );
 }
