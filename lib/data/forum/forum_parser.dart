@@ -1532,3 +1532,148 @@ bool userThreadsHasNext(String html) {
   }
   return false;
 }
+
+// ---------------------------------------------------------------------------
+// 全站搜索结果页（search.php?mod=forum · 手机模板）
+// ---------------------------------------------------------------------------
+
+/// 结果行起点：`<li class="list">`。置顶位 `list_top` 不在这条规则里，
+/// 但搜索页本来没有置顶行；行内 `threadlist_foot` 的 `<li>` 也不是这个形状。
+final _searchRowStartRe = RegExp(r'<li class="list">');
+
+/// 高亮包裹：站点把关键词包成 `<strong><font color="#ff0000">…</font></strong>`。
+/// 先把这两个标签**删掉再取文本**——`stripTags` 会把标签换成空格，标题会变成
+/// 「《 摇曳露营 △」，钳字和断行都跟着错。
+final _searchHighlightRe = RegExp(r'</?(?:strong|font)\b[^>]*>');
+
+/// 结果页解析（纯函数）。
+///
+/// 锚点（2026-11-27 用户提供的两份手机版搜索页样本，2026-11-28 真机复核）：
+/// - 计数 `h2 > em`：`找到 “<span class="emfont">关键词</span>” 相关内容 86 个`；
+/// - 行：`li.list` → `div.threadlist_top.cl`（头像 / 作者 / 时间）
+///   → `a[href*=tid]` → `div.threadlist_tit.cl > em`（标题）
+///   → `div.threadlist_foot`（版块 `li.mr > a` + 浏览 / 回复 `i.dm-*`）；
+/// - 翻页：`div.page` 里「下一页」**带 href** 才是真有下一页，末页那枚是
+///   `class="grey"` 的无 href 灰钮。
+///
+/// 解析不出任何行、也不像空结果时抛 `PARSE`（与帖子页同口径，界面给诊断复制）。
+ForumSearchResults parseForumSearchList(String html, {int page = 1}) {
+  final totalRaw = _first(html, RegExp(r'相关内容\s*(\d+)\s*个')) ??
+      _first(html, RegExp(r'找到[\s\S]{0,60}?(\d+)\s*个'));
+  final total = totalRaw == null ? null : int.tryParse(totalRaw);
+
+  final starts = _all(html, _searchRowStartRe).toList();
+  final items = <ForumSearchItem>[];
+  for (var i = 0; i < starts.length; i++) {
+    final start = starts[i].start;
+    // 行块切到「下一行起点」或「分页条起点」为止：行内的 threadlist_foot 自带
+    // `<ul>`，不能按 `</li>` / `</ul>` 截。
+    final pageAt = html.indexOf('<div class="page"', start);
+    final end = i + 1 < starts.length
+        ? starts[i + 1].start
+        : (pageAt < 0 ? html.length : pageAt);
+    final chunk = html.substring(start, end);
+    final item = _parseSearchRow(chunk);
+    if (item != null) items.add(item);
+  }
+
+  if (items.isEmpty) {
+    // 空结果：站点给「没有找到」提示，不抛错（界面文案自己排）
+    final empty = html.contains('没有找到') ||
+        html.contains('无相关结果') ||
+        html.contains('抱歉，没有搜索到');
+    if (!empty && html.contains('li class="list"') == false) {
+      throw YmHttpError('搜索结果解析失败', code: 'PARSE');
+    }
+  }
+
+  return ForumSearchResults(
+    items: items,
+    total: total,
+    hasNext: searchHasNext(html),
+    page: page,
+  );
+}
+
+ForumSearchItem? _parseSearchRow(String chunk) {
+  final tid = _first(chunk, RegExp(r'tid=(\d+)'));
+  final titBlock = _first(chunk, RegExp(r'<div class="threadlist_tit[^"]*">([\s\S]*?)</div>'));
+  var title = titBlock == null
+      ? ''
+      : stripTags(titBlock.replaceAll(_searchHighlightRe, ''));
+  if (title.isEmpty) {
+    // 旧「原版 touch 模板」退路：裸 `li > a[href*=tid]`，无作者 / 时间
+    title = stripTags(_first(chunk, RegExp(r'<a href="[^"]*tid=\d+[^"]*">([\s\S]*?)</a>')) ?? '');
+  }
+  if (title.isEmpty && (tid == null || tid.isEmpty)) return null;
+
+  final authorName = stripTags(
+    _first(chunk, RegExp(r'class="mmc"[^>]*>([\s\S]*?)</a>')) ?? '',
+  );
+  // uid：作者链接（`home.php?mod=space&uid=N`）比头像链接更靠得住，取第一个就够
+  final uid = _first(chunk, RegExp(r'uid=(\d+)')) ?? '';
+  final timeText = stripTags(
+    _first(chunk, RegExp(r'<span class="mtime">([\s\S]*?)</span>')) ?? '',
+  );
+  final forumBlock = _first(chunk, RegExp(r'<li class="mr">([\s\S]*?)</li>')) ?? '';
+  final forumName = stripTags(forumBlock);
+  final fid = _first(forumBlock, RegExp(r'fid=(\d+)')) ?? '';
+  final views = _first(chunk, RegExp(r'dm-eye-fill"></i>\s*([^<]*)<'))?.trim() ?? '';
+  final replies = _first(chunk, RegExp(r'dm-chat-s-fill"></i>\s*([^<]*)<'))?.trim() ?? '';
+
+  return ForumSearchItem(
+    tid: tid ?? '',
+    title: title,
+    authorName: authorName,
+    uid: uid,
+    forumName: forumName,
+    fid: fid,
+    timeText: timeText,
+    views: views,
+    replies: replies,
+  );
+}
+
+/// 分页条里有没有**带 href 的**「下一页」。
+///
+/// 与 `userThreadsHasNext` 同路数，但两处更宽：
+/// 1. **不按分页容器截块**。分页条可能带嵌套 `div`（`<div class="page"><div class="pgs">…`），
+///    按「第一个 `</div>`」截会把后面的「下一页」切掉 —— 真机第一版就漏判在这里；
+/// 2. **认下拉页码**。站点有的模板不给「下一页」链接（`<select>` 选页），
+///    这时看选项里有没有比当前页大的页。
+///
+/// 末页那枚是 `class="grey"` 的无 href 灰钮，第 1 条规则不会把它算成「还有下一页」。
+bool searchHasNext(String html) {
+  for (final m in RegExp(r'<a\b([^>]*)>([\s\S]{0,60}?)</a>').allMatches(html)) {
+    final attrs = m.group(1) ?? '';
+    if (!attrs.contains('href=')) continue;
+    if (stripTags(m.group(2) ?? '').contains('下一页')) return true;
+  }
+  return _pagerSelectHasMore(html);
+}
+
+/// 下拉页码形态：`<select><option value="1" selected>第1页</option>…</select>`。
+/// 最大页号大于当前页号 → 还有下一页。`第N页` 的文案是判「这是不是分页器」的依据，
+/// 免得把页面上别的下拉框（排序 / 分类）当成翻页。
+bool _pagerSelectHasMore(String html) {
+  for (final sel in RegExp(r'<select\b[^>]*>([\s\S]*?)</select>').allMatches(html)) {
+    final body = sel.group(1) ?? '';
+    int? selected;
+    var maxValue = 0;
+    var looksLikePager = false;
+    for (final o in RegExp(r'<option\b([^>]*)>([\s\S]*?)</option>').allMatches(body)) {
+      final attrs = o.group(1) ?? '';
+      final text = stripTags(o.group(2) ?? '');
+      final vm = RegExp(r'''value\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))''').firstMatch(attrs);
+      final v = vm == null
+          ? null
+          : int.tryParse(vm.group(1) ?? vm.group(2) ?? vm.group(3) ?? '');
+      if (v == null) continue;
+      if (text.contains('页')) looksLikePager = true;
+      if (attrs.contains('selected')) selected = v;
+      if (v > maxValue) maxValue = v;
+    }
+    if (looksLikePager && maxValue > (selected ?? 1)) return true;
+  }
+  return false;
+}

@@ -22,6 +22,7 @@ import '../routes.dart';
 import 'forum_board_page.dart';
 import 'forum_login_page.dart';
 import 'forum_mine_page.dart';
+import 'forum_search_page.dart' show ForumSearchPage;
 import 'forum_recent.dart';
 import 'forum_web.dart';
 import 'forum_thread_page.dart' show openForumThread;
@@ -91,17 +92,17 @@ class _ForumHomePageState extends State<ForumHomePage> {
                 children: [
                   YmCircleButton(
                     semanticLabel: '搜索论坛',
-                    // 混合形态退场、改为网页壳直跳（2026-11-15 拍板）：WAF 对原生取
-                    // 结果持续硬拦（见 forum_web / 探针留档），搜索整体交给网页——
-                    // 与打卡同款口径。游客先过原生登录门，避免在网页壳里登录后
-                    // Cookie 落在 WebView 而不同步进论坛罐。
+                    // 原生搜索（2026-11-28 真机探针拍板）：结果页原生 GET 已可取
+                    // （E2/E3/E4 全过，不需要借证），搜索回到 App 内的原生屏。
+                    // 网页版退路保留在搜索页顶栏与空结果态。
+                    // 游客先过原生登录门：站点侧游客搜不了（一律 302 去登录）。
                     onTap: () async {
                       if (!ForumSession.loggedIn) {
                         await Navigator.of(context).push(ymRoute(const ForumLoginPage(), snapshot: false));
                         if (!ForumSession.loggedIn) return;
                       }
                       if (!context.mounted) return;
-                      openForumWeb(context, path: '/search.php?mod=forum&mobile=2', title: '论坛搜索');
+                      ymPush(context, const ForumSearchPage());
                     },
                     icon: YmNavIcon(name: 'search', color: c.textStrong, size: 19),
                   ),
