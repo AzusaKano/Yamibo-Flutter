@@ -20,7 +20,8 @@ import '../../design/widgets/glyph.dart';
 import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/rows.dart';
-import '../../design/widgets/selection.dart' show YmSelectMetrics, YmSelectionCheck;
+import '../../design/widgets/selection.dart'
+    show YmSelectAction, YmSelectActionKind, YmSelectMetrics, YmSelectionCheck;
 import '../../design/widgets/sheet.dart';
 import '../../design/widgets/toast.dart';
 
@@ -100,7 +101,12 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
             : ymRenamePreviewLine(samples.first, rule);
         return _SheetBody(
           children: [
-            YmSheetHeader(title: '批量改名', subtitle: '作用于已选的 $count 条，按列表顺序编号'),
+            // 底部有「取消 / 应用」，头部不再挂关闭钮（重复出口）。
+            YmSheetHeader(
+              title: '批量改名',
+              subtitle: '作用于已选的 $count 条，按列表顺序编号',
+              showClose: false,
+            ),
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: SizedBox(
@@ -409,7 +415,8 @@ Future<String?> showCollectionNameSheet(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => _SheetBody(
         children: [
-          YmSheetHeader(title: title, subtitle: subtitle),
+          // 底部有「取消 / 确认」，头部不再挂关闭钮（重复出口）。
+          YmSheetHeader(title: title, subtitle: subtitle, showClose: false),
           YmSheetInput(
             controller: controller,
             hint: hint,
@@ -557,12 +564,13 @@ Future<CollectionUpdateRuleEdit?> showCollectionUpdateRuleSheet(
           children: [
             YmSheetHeader(
               title: '设置更新规则',
-              // 有关闭钮就没有「删除规则」的位置了：这里只能二选一。
+              // 底部有「取消 / 保存」，头部不挂关闭钮，位置留给「删除规则」。
+              showClose: false,
               trailing: existing == null
                   ? null
-                  : _SheetTextAction(
+                  : YmSelectAction(
                       label: '删除规则',
-                      color: YmScope.of(ctx).colors.danger,
+                      kind: YmSelectActionKind.delete,
                       onTap: () => Navigator.of(ctx)
                           .pop(const CollectionUpdateRuleEdit.remove()),
                     ),
@@ -685,9 +693,11 @@ Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
           children: [
             YmSheetHeader(
               title: '发现 ${result.candidates.length} 条更新',
-              trailing: _SheetTextAction(
+              // 底部有「取消 / 加入 N 条」，头部不挂关闭钮。
+              showClose: false,
+              trailing: YmSelectAction(
                 label: allPicked ? '取消全选' : '全选',
-                color: YmScope.of(ctx).colors.brandInk,
+                kind: YmSelectActionKind.selectAll,
                 onTap: () => setState(() {
                   if (allPicked) {
                     picked.clear();
@@ -820,37 +830,7 @@ class _UpdateCandidateRow extends StatelessWidget {
 
 /* --------------------------- 弹层小件 --------------------------- */
 
-/// 弹层头部右侧的小字动作（`全选` / `取消全选` / `删除规则`）。
-class _SheetTextAction extends StatelessWidget {
-  const _SheetTextAction({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: YmFont.small12,
-            fontWeight: FontWeight.w700,
-            color: color,
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// 「追加到」那一格用 [YmPickerField]：外观与输入框一致，按压 neutral。
 
 /* ------------------------------ 导出 ------------------------------ */
 
@@ -942,7 +922,12 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
         }
         return _SheetBody(
         children: [
-          YmSheetHeader(title: '从文件导入', subtitle: '选一个导出的 JSON，或直接粘帖子链接'),
+          // 底部有「取消 / 导入」，头部不再挂关闭钮（重复出口）。
+          YmSheetHeader(
+            title: '从文件导入',
+            subtitle: '选一个导出的 JSON，或直接粘帖子链接',
+            showClose: false,
+          ),
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: YmButton(

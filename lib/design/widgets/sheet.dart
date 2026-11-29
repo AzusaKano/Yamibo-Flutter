@@ -207,11 +207,19 @@ class YmSheetHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
+    this.showClose = true,
+    this.onClose,
   });
 
   final String title;
   final String? subtitle;
   final Widget? trailing;
+
+  /// 关闭钮。**底部有取消 / 确定的动作弹层传 false**：退出走「取消」，
+  /// 头部再给关闭钮是重复出口（资产 `SlateSheetHeader` 同签名，
+  /// 日期时间弹层就是不挂的形态，见 `date_time_picker_sheet.dart:266`）。
+  final bool showClose;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -232,7 +240,8 @@ class YmSheetHeader extends StatelessWidget {
               ],
             ),
           ),
-          trailing ?? const YmCloseButton(),
+          if (trailing != null) ...[trailing!, const SizedBox(width: 12)],
+          if (showClose) YmCloseButton(onTap: onClose),
         ],
       ),
     );
