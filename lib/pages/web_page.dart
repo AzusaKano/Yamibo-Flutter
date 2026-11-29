@@ -8,6 +8,7 @@ import '../data/native_bridge.dart';
 import '../data/session.dart';
 import '../design/theme.dart';
 import '../design/tokens.dart';
+import '../design/widgets/glyph.dart';
 import '../design/widgets/load_bar.dart';
 import '../design/widgets/top_bar.dart';
 import '../design/widgets/toast.dart';
@@ -179,8 +180,13 @@ class _WebPageState extends State<WebPage> {
             leading: const YmBackButton(),
             title: widget.title.isEmpty ? '网页' : widget.title,
             trailing: YmCircleButton(
-              // 例外（用户 2026-11-09 拍板）：分享钮保留 Material 图标，自绘版观感不如原版。
-              icon: Icon(Icons.share, size: 22, color: c.textStrong),
+              // 2026-11-29 用户拍板：改回资产件（T18-17 三环 + 连线），
+              // 撤掉此前「保留 Material 图标」的例外。字形取 19 盒，与返回钮同档。
+              icon: YmGlyph(
+                kind: YmGlyphKind.share,
+                size: 19,
+                color: c.textStrong,
+              ),
               semanticLabel: '分享',
               onTap: _share,
             ),

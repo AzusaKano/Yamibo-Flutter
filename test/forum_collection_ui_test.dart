@@ -15,6 +15,7 @@ import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
+import 'package:yamibo_flutter/design/widgets/nav_icon.dart';
 import 'package:yamibo_flutter/design/widgets/top_bar.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_info_page.dart';
@@ -201,7 +202,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('短篇集 · ろここ'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.search));
+    await tester.tap(find.byWidgetPredicate((w) => w is YmNavIcon && w.name == 'search'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '若能');
     await tester.pumpAndSettle();

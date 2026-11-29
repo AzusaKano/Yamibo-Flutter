@@ -24,7 +24,7 @@ enum YmGlyphKind {
   /// 地球：详情页「在网页里打开」（宿主扩展）。
   globe,
 
-  /// 分享：网页页右上（宿主扩展）。
+  /// 分享（资产包 T18-17 `share`，`.glyph-share`）：三环 + 之字连线。
   share,
 
   /// 空托盘：占位页（宿主扩展）。
@@ -61,6 +61,10 @@ enum YmGlyphKind {
   /// 排序·箭头朝下（资产包 T18-14 `sortDesc`，`.glyph-sort-desc`）：
   /// 与 [sortAsc] 上下镜像 —— 三条横线逐值相同，只有箭头翻向下。
   sortDesc,
+
+  /// 新建（资产包 T18-18 `add`，`.glyph-add`）：纯加号，两臂 4.9~19.1
+  /// （24 viewBox，墨迹 14.2）。圆钮里取 19 盒，与返回钮同档。
+  add,
 }
 
 class YmGlyph extends StatelessWidget {
@@ -236,21 +240,18 @@ class _YmGlyphPainter extends CustomPainter {
           stroke,
         );
       case YmGlyphKind.share:
-        // 向上箭头 + 开口盒。
-        canvas.drawLine(const Offset(12, 4.2), const Offset(12, 14.5), stroke);
+        // T18-17（资产包 `SlateGlyphKind.share`）：右上 / 中左 / 右下三个空心环
+        // （r2.4），中左那个分别连另外两个（之字走向）。环必须空心 ——
+        // 同框的三点实心圆会撞形。原先那版「向上箭头 + 开口盒」是宿主自造，已废。
+        canvas.drawCircle(const Offset(16.6, 7), 2.4, stroke);
+        canvas.drawCircle(const Offset(7.4, 12), 2.4, stroke);
+        canvas.drawCircle(const Offset(16.6, 17), 2.4, stroke);
         canvas.drawPath(
           Path()
-            ..moveTo(8.4, 7.8)
-            ..lineTo(12, 4.2)
-            ..lineTo(15.6, 7.8),
-          stroke,
-        );
-        canvas.drawPath(
-          Path()
-            ..moveTo(6, 11.5)
-            ..lineTo(6, 19.5)
-            ..lineTo(18, 19.5)
-            ..lineTo(18, 11.5),
+            ..moveTo(10.39, 10.38)
+            ..lineTo(13.61, 8.62)
+            ..moveTo(10.39, 13.62)
+            ..lineTo(13.61, 15.38),
           stroke,
         );
       case YmGlyphKind.check:
@@ -361,6 +362,16 @@ class _YmGlyphPainter extends CustomPainter {
             ..lineTo(19.5, 12)
             ..moveTo(13.5, 17.5)
             ..lineTo(19.5, 17.5),
+          stroke,
+        );
+      case YmGlyphKind.add:
+        // T18-18：纯加号，两臂 4.9~19.1（墨迹 14.2 / 24 viewBox）。
+        canvas.drawPath(
+          Path()
+            ..moveTo(12, 4.9)
+            ..lineTo(12, 19.1)
+            ..moveTo(4.9, 12)
+            ..lineTo(19.1, 12),
           stroke,
         );
     }

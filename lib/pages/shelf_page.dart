@@ -17,7 +17,9 @@ import '../design/widgets/async_view.dart';
 import '../design/widgets/chip.dart';
 import '../design/widgets/forum/forum_collection_row.dart';
 import '../design/widgets/forum/forum_track_row.dart';
+import '../design/widgets/glyph.dart';
 import '../design/widgets/hscroll_fade.dart';
+import '../design/widgets/nav_icon.dart';
 import '../design/widgets/lists.dart';
 import '../design/widgets/menu.dart';
 import '../design/widgets/rows.dart' show YmActionRow;
@@ -770,7 +772,7 @@ class _ShelfPageState extends State<ShelfPage> {
               width: YmLayout.hitMin,
               height: YmLayout.hitMin,
               child: YmPressable(
-                kind: YmPressKind.dim,
+                kind: YmPressKind.none,
                 radius: BorderRadius.circular(YmRadius.pill),
                 semanticLabel: '清空搜索',
                 onTap: () {
@@ -778,8 +780,13 @@ class _ShelfPageState extends State<ShelfPage> {
                   setState(() {});
                   _kwFocus.requestFocus();
                 },
+                // 清空用资产的「清除」文字（`SlateSheetSearchBox` 的清除钮）：
+                // 资产没有叉号清空件，母本这处也是裸文字、不挂按压类。
                 child: Center(
-                  child: Icon(Icons.close, size: 16, color: c.text3),
+                  child: Text(
+                    '清除',
+                    style: c.sub13Strong.copyWith(color: c.brandInk),
+                  ),
                 ),
               ),
             ),
@@ -800,17 +807,19 @@ class _ShelfPageState extends State<ShelfPage> {
       mainAxisSize: MainAxisSize.min,
       children: [
         YmCircleButton(
-          icon: Icon(Icons.search, size: 22, color: c.textStrong),
+          // 圆钮字形取 19 盒（与资产返回钮同档、与论坛首页的搜索入口同一枚）。
+          icon: YmNavIcon(name: 'search', color: c.textStrong, size: 19),
           semanticLabel: '搜索书架',
           onTap: _enterSearch,
         ),
         if (_tab == _tabCollection) ...[
-          const SizedBox(width: 4),
+          // 圆钮之间按「元素间 8」（docs/论坛-落地方案.md:159）。
+          const SizedBox(width: 8),
           YmCircleButton(
             key: _collectionAddKey,
-            icon: Icon(
-              Icons.add,
-              size: 24,
+            icon: YmGlyph(
+              kind: YmGlyphKind.add,
+              size: 19,
               color: _collectionAddOpen ? c.brand : c.textStrong,
             ),
             semanticLabel: '新建或导入合集',
@@ -818,6 +827,7 @@ class _ShelfPageState extends State<ShelfPage> {
           ),
         ],
         if (showSelect) ...[
+          // 与文字动作之间留 4：动作件自带 6 内距，合计 10，与顶栏右侧 10 同观感。
           const SizedBox(width: 4),
           YmTopBarAction(
             label: '选择',
