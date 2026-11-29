@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../data/forum/forum_collection.dart';
 import '../../data/forum/forum_collection_cover.dart';
 import '../../data/forum/forum_collection_probe.dart';
+import '../../data/forum/forum_collection_update.dart';
 import '../../data/forum/forum_track.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
@@ -28,9 +29,16 @@ import 'forum_thread_page.dart' show ForumThreadPage;
 /// 失效条目灰显保留、可单独移除，判定见 [probeCollectionTid]；
 /// 进内页**不自动联网**，只有导入时的批量核对与行上的「重试」会发探测请求。
 class ForumCollectionPage extends StatefulWidget {
-  const ForumCollectionPage({super.key, required this.collectionId});
+  const ForumCollectionPage({
+    super.key,
+    required this.collectionId,
+    this.updateChecker,
+  });
 
   final String collectionId;
+
+  /// 检查更新的执行者。界面测试注入假实现，真机走默认（真搜论坛）。
+  final CollectionUpdateChecker? updateChecker;
 
   @override
   State<ForumCollectionPage> createState() => _ForumCollectionPageState();
@@ -46,6 +54,17 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   /// 选择模式：只做「移出合集」。改名 / 排序 / 移动都在批量编辑页。
   bool _selecting = false;
   final Set<String> _selected = <String>{};
+
+  /// 检查更新：进行中时顶栏 ⋯ 换成「检查中 2/3」。
+  bool _checking = false;
+  int _checkingDone = 0;
+  int _checkingTotal = 0;
+
+  /// 60 秒连点锁的起点（0 = 没检查过）。
+  int _lastCheckAt = 0;
+
+  CollectionUpdateChecker get _checker =>
+      widget.updateChecker ?? ForumCollectionUpdateChecker();
 
   @override
   void initState() {
@@ -102,6 +121,17 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                 context,
                 ForumCollectionEditPage(collectionId: collection.id),
               ),
+            ),
+            // 两行常驻、顺序固定：没有规则时只灰掉「检查更新」，不藏入口。
+            YmMenuItemData(
+              label: '检查更新',
+              enabled: collection.updateRules.isNotEmpty,
+              description: collection.updateRules.isEmpty ? '先设置更新规则' : null,
+              onTap: () => _checkUpdate(collection),
+            ),
+            YmMenuItemData(
+              label: '设置更新规则',
+              onTap: () => _editUpdateRules(collection),
             ),
             YmMenuItemData(
               label: '选择条目',
@@ -177,6 +207,84 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     if (ok != true || !mounted) return;
     ForumCollectionStore.instance.deleteCollection(collection.id);
     Navigator.of(context).maybePop();
+  }
+
+  /* ------------------------------ 检查更新 ------------------------------ */
+
+  Future<void> _editUpdateRules(Collection collection) async {
+    final edit = await showCollectionUpdateRuleSheet(context, collection);
+    if (edit == null || !mounted) return;
+    if (edit.remove) {
+      // 删掉规则 = 关掉更新能力，「检查更新」随之灰显。`lastCheckedAt` 不连带清。
+      ForumCollectionStore.instance
+          .setUpdateRules(collection.id, const <UpdateRule>[]);
+      return;
+    }
+    final rule = edit.rule;
+    if (rule == null) return;
+    ForumCollectionStore.instance
+        .setUpdateRules(collection.id, <UpdateRule>[rule]);
+  }
+
+  Future<void> _checkUpdate(Collection collection) async {
+    if (_checking) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastCheckAt < 60000) {
+      showYmToast(context, '刚检查过，稍后再试');
+      return;
+    }
+    _lastCheckAt = now;
+    setState(() {
+      _checking = true;
+      _checkingDone = 0;
+      _checkingTotal = collection.updateRules.length;
+    });
+
+    final result = await _checker.check(
+      collection,
+      onProgress: (done, total) {
+        if (!mounted) return;
+        setState(() {
+          _checkingDone = done;
+          _checkingTotal = total;
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() => _checking = false);
+
+    final error = result.errorCode;
+    if (error != null) {
+      // 一条候选都没拿到又确实失败过：不写 lastCheckedAt，也不报「已是最新」。
+      showYmToast(context, _checkErrorText(error));
+      return;
+    }
+
+    ForumCollectionStore.instance.markChecked(collection.id);
+    if (result.candidates.isEmpty) {
+      showYmToast(context, '已是最新');
+      return;
+    }
+
+    final picked =
+        await showCollectionUpdateSheet(context, collection, result);
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final added = applyUpdateCandidates(collection.id, picked);
+    showYmToast(context, added == 0 ? '已在合集中' : '已加入 $added 条');
+  }
+
+  String _checkErrorText(String code) {
+    switch (code) {
+      case 'LOGIN_REQUIRED':
+        return '需要登录后才能检查更新';
+      case 'WAF':
+        return '论坛正在安全验证，稍后再试';
+      case 'SEARCH_FORM':
+      case 'SEARCH_LOCATION':
+        return '搜索暂时不可用，稍后再试';
+      default:
+        return '网络没能连上，稍后再试';
+    }
   }
 
   /* ------------------------------ 条目菜单 ------------------------------ */
@@ -473,11 +581,19 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                           _selected.clear();
                         }),
                       )
-                    : YmMenuIconTrigger(
-                        key: _menuKey,
-                        isOpen: _menuOpen,
-                        onTap: _openMenu,
-                      ),
+                    : _checking
+                        // 检查期间 ⋯ 换成只读进度，点不动。
+                        ? YmTopBarAction(
+                            label: '检查中 '
+                                '${_checkingDone < 1 ? 1 : _checkingDone}'
+                                '/$_checkingTotal',
+                            enabled: false,
+                          )
+                        : YmMenuIconTrigger(
+                            key: _menuKey,
+                            isOpen: _menuOpen,
+                            onTap: _openMenu,
+                          ),
               ),
               Expanded(
                 child: Stack(
@@ -532,6 +648,42 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     final view = const ManualCollectionOrder().apply(collection);
     final flat = view.flatEntries;
     final blocks = <Widget>[];
+
+    // 列表头三块：类型（只读小片）/ 简介 / 上次检查。空的一律不画占位。
+    final kind = view.kind.trim();
+    final meta = <Widget>[
+      if (kind.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: c.brandTint,
+            borderRadius: BorderRadius.circular(YmRadius.pill),
+          ),
+          child: Text(
+            kind,
+            style: TextStyle(
+              fontSize: YmFont.micro11,
+              fontWeight: FontWeight.w700,
+              color: c.brandInk,
+            ),
+          ),
+        ),
+      if (view.intro.isNotEmpty)
+        Text(
+          view.intro,
+          style: TextStyle(
+            fontSize: YmFont.small12,
+            height: 1.65,
+            color: c.text2,
+          ),
+        ),
+      if (view.lastCheckedAt > 0)
+        Text(
+          '上次检查：'
+          '${ymRecentTimeText(view.lastCheckedAt, labelToday: true)}',
+          style: TextStyle(fontSize: YmFont.micro11, height: 1.6, color: c.text3),
+        ),
+    ];
 
     var first = true;
     for (final group in view.groups) {
@@ -603,16 +755,17 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     return ListView(
       padding: const EdgeInsets.only(top: 14, bottom: 10),
       children: [
-        if (view.intro.isNotEmpty)
+        if (meta.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-            child: Text(
-              view.intro,
-              style: TextStyle(
-                fontSize: YmFont.small12,
-                height: 1.65,
-                color: c.text2,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < meta.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  meta[i],
+                ],
+              ],
             ),
           ),
         ...blocks,

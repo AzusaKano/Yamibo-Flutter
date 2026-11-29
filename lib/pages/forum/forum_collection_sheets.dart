@@ -8,15 +8,18 @@ import '../../data/collection_prefs.dart';
 import '../../data/forum/collection_edit_rules.dart';
 import '../../data/forum/forum_collection.dart';
 import '../../data/forum/forum_collection_probe.dart';
+import '../../data/forum/forum_collection_update.dart';
 import '../../data/native_bridge.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
 import '../../design/pressable.dart';
 import '../../design/widgets/chip.dart';
+import '../../design/widgets/glyph.dart';
 import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/rows.dart';
+import '../../design/widgets/selection.dart' show YmSelectMetrics, YmSelectionCheck;
 import '../../design/widgets/sheet.dart';
 import '../../design/widgets/toast.dart';
 
@@ -511,6 +514,377 @@ Future<void> showCollectionPickSheet(
 
 String _nameOf(Collection c) => c.name.isEmpty ? '未命名合集' : c.name;
 
+/* --------------------------- 检查更新：规则 --------------------------- */
+
+/// 规则弹层的结果：保存一条，或删掉现有那条（删掉 = 关掉更新能力）。
+class CollectionUpdateRuleEdit {
+  const CollectionUpdateRuleEdit.save(this.rule) : remove = false;
+
+  const CollectionUpdateRuleEdit.remove()
+      : rule = null,
+        remove = true;
+
+  final UpdateRule? rule;
+  final bool remove;
+}
+
+/// 设置更新规则。
+///
+/// P0 只做一条规则：关键词 + 追加到哪个分组。`exclude` / `authorName` /
+/// 多条规则留到后面，数据格式已按数组存好，加字段不改格式。
+Future<CollectionUpdateRuleEdit?> showCollectionUpdateRuleSheet(
+  BuildContext context,
+  Collection collection,
+) async {
+  final existing =
+      collection.updateRules.isEmpty ? null : collection.updateRules.first;
+  final seed = existing ?? defaultUpdateRuleFor(collection);
+  final controller = TextEditingController(text: seed?.keyword ?? '');
+  final chaptersOnly = seed?.chaptersOnly ?? true;
+  var targetId = existing?.targetGroupId;
+
+  return showYmSheet<CollectionUpdateRuleEdit>(
+    context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final keyword = controller.text.trim();
+        return _SheetBody(
+          children: [
+            YmSheetHeader(
+              title: '设置更新规则',
+              // 有关闭钮就没有「删除规则」的位置了：这里只能二选一。
+              trailing: existing == null
+                  ? null
+                  : _SheetTextAction(
+                      label: '删除规则',
+                      color: YmScope.of(ctx).colors.danger,
+                      onTap: () => Navigator.of(ctx)
+                          .pop(const CollectionUpdateRuleEdit.remove()),
+                    ),
+            ),
+            _RuleRow(
+              label: '关键词',
+              child: YmSheetInput(
+                controller: controller,
+                hint: '作品名，如 若能成为你',
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            _RuleRow(
+              label: '追加到',
+              child: _SheetSelectBox(
+                label: _updateGroupLabel(collection, targetId),
+                onTap: () async {
+                  final picked = await _pickUpdateTarget(ctx, collection);
+                  if (picked == null || !ctx.mounted) return;
+                  setState(() => targetId = picked.isEmpty ? null : picked);
+                },
+              ),
+            ),
+            _SheetActions(
+              cancelText: '取消',
+              confirmText: '保存',
+              confirmEnabled: keyword.isNotEmpty,
+              onCancel: () => Navigator.of(ctx).pop(),
+              onConfirm: () => Navigator.of(ctx).pop(
+                CollectionUpdateRuleEdit.save(
+                  UpdateRule(
+                    keyword: keyword,
+                    exclude: existing?.exclude ?? const <String>[],
+                    authorName: existing?.authorName ?? '',
+                    chaptersOnly: chaptersOnly,
+                    targetGroupId: targetId,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// 组显示名：null = 第一个分组；组名空的叫「未分组」。
+String _updateGroupLabel(Collection collection, String? groupId) {
+  if (groupId == null) return '第一个分组';
+  for (final g in collection.groups) {
+    if (g.id == groupId) return g.name.trim().isEmpty ? '未分组' : g.name.trim();
+  }
+  // 原目标组已经不在了
+  return '第一个分组';
+}
+
+/// 选目标分组。返回组 id，`''` = 第一个分组，null = 取消。
+Future<String?> _pickUpdateTarget(BuildContext context, Collection collection) {
+  return showYmSheet<String>(
+    context,
+    builder: (ctx) => _SheetBody(
+      children: [
+        const YmSheetHeader(title: '追加到'),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+          ),
+          child: SingleChildScrollView(
+            child: YmCardList(
+              margin: EdgeInsets.zero,
+              children: [
+                Builder(
+                  builder: (rowCtx) => YmActionRow(
+                    title: '第一个分组',
+                    onTap: () => Navigator.of(rowCtx).pop(''),
+                  ),
+                ),
+                for (final g in collection.groups)
+                  Builder(
+                    builder: (rowCtx) => YmActionRow(
+                      title: g.name.trim().isEmpty ? '未分组' : g.name.trim(),
+                      value: '共 ${g.entries.length} 条',
+                      onTap: () => Navigator.of(rowCtx).pop(g.id),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/* --------------------------- 检查更新：结果 --------------------------- */
+
+/// 检查结果：列候选、默认全勾、取消单条，确认后只加入被选中的。
+///
+/// 返回选中的候选（取消返回 null）。写库由调用方做，弹层不碰数据。
+Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
+  BuildContext context,
+  Collection collection,
+  CollectionUpdateResult result,
+) {
+  final picked = <String>{for (final c in result.candidates) c.tid};
+
+  return showYmSheet<List<CollectionUpdateCandidate>>(
+    context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final allPicked = picked.length == result.candidates.length;
+        return _SheetBody(
+          children: [
+            YmSheetHeader(
+              title: '发现 ${result.candidates.length} 条更新',
+              trailing: _SheetTextAction(
+                label: allPicked ? '取消全选' : '全选',
+                color: YmScope.of(ctx).colors.brandInk,
+                onTap: () => setState(() {
+                  if (allPicked) {
+                    picked.clear();
+                  } else {
+                    picked.addAll(result.candidates.map((c) => c.tid));
+                  }
+                }),
+              ),
+            ),
+            if (result.rulesFailed > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  '${result.rulesFailed} 条规则没跑成，可稍后再试',
+                  style: TextStyle(
+                    fontSize: YmFont.small12,
+                    color: YmScope.of(ctx).colors.text3,
+                  ),
+                ),
+              ),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+              ),
+              child: SingleChildScrollView(
+                child: YmCardList(
+                  margin: EdgeInsets.zero,
+                  children: [
+                    for (final candidate in result.candidates)
+                      _UpdateCandidateRow(
+                        candidate: candidate,
+                        groupName: _updateGroupLabel(
+                          collection,
+                          candidate.targetGroupId,
+                        ),
+                        selected: picked.contains(candidate.tid),
+                        onTap: () => setState(() {
+                          if (!picked.remove(candidate.tid)) {
+                            picked.add(candidate.tid);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            _SheetActions(
+              cancelText: '取消',
+              confirmText: '加入 ${picked.length} 条',
+              confirmEnabled: picked.isNotEmpty,
+              onCancel: () => Navigator.of(ctx).pop(),
+              onConfirm: () => Navigator.of(ctx).pop(<CollectionUpdateCandidate>[
+                for (final c in result.candidates)
+                  if (picked.contains(c.tid)) c,
+              ]),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// 结果弹层里的一行：勾选圈 + 标题（两行钳字）+ 命中与落位。
+class _UpdateCandidateRow extends StatelessWidget {
+  const _UpdateCandidateRow({
+    required this.candidate,
+    required this.groupName,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final CollectionUpdateCandidate candidate;
+  final String groupName;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    final suffix = candidate.targetMissing ? '（原目标组已不存在，放入第一个分组）' : '';
+    return YmPressable(
+      kind: YmPressKind.row,
+      radius: BorderRadius.zero,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: YmSelectMetrics.checkSlot,
+              child: Center(child: YmSelectionCheck(selected: selected)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    candidate.title,
+                    style: TextStyle(
+                      fontSize: YmFont.body14,
+                      height: 1.4,
+                      color: c.text,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '命中「${candidate.ruleKeyword}」 · 加入「$groupName」$suffix',
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      height: 1.4,
+                      color: c.text3,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/* --------------------------- 弹层小件 --------------------------- */
+
+/// 弹层头部右侧的小字动作（`全选` / `取消全选` / `删除规则`）。
+class _SheetTextAction extends StatelessWidget {
+  const _SheetTextAction({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: YmFont.small12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「追加到」那一格：看起来像输入框，点开是选择弹层。
+class _SheetSelectBox extends StatelessWidget {
+  const _SheetSelectBox({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 46),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: c.inputOnCard,
+          borderRadius: BorderRadius.circular(YmRadius.ctrl),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: YmFont.body14,
+                  height: 1.3,
+                  color: c.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            YmGlyph.lineExpandChevron(color: c.text2),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
 /* ------------------------------ 导出 ------------------------------ */
 
 /// 导出只导结构：不含进度、不含 uid、不含缓存图、不含本地 id。
@@ -622,7 +996,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
             constraints: const BoxConstraints(maxHeight: 180),
             child: YmSheetInput(
               controller: controller,
-              hint: '{"schema":"yamibo.collection/2", …}',
+              hint: '{"schema":"yamibo.collection/3", …}',
               maxLines: 8,
               minLines: 4,
               onChanged: (_) => setState(() {}),
@@ -690,10 +1064,12 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
   }
 
   if (!context.mounted) return;
+  final kind = imported.kind.trim();
   await showYmAlert(
     context,
     title: '导入完成',
     content: '新增 1 个合集 · 共 ${imported.entryCount} 条 · ${invalid.length} 个失效'
+        '${kind.isEmpty ? '' : '\n类型：$kind'}'
         '${YamiboCollectionCodec.legacyDecoded ? '\n\n这份文件的格式比较旧，已按旧版结构导入。' : ''}',
   );
 }
