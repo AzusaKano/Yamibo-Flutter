@@ -272,8 +272,12 @@ class _SheetBody extends StatelessWidget {
   }
 }
 
-/// 弹层里的输入框（44 高、`inputOnCard`、`YmRadius.ctrl`、body14）。
-/// 编辑页与弹层共用，别各写一份。
+/// 弹层里的输入框，**尺寸以资产包为准**（`SlateInput`）：**46 高**、
+/// **横向内距 14**（纵向由 46 + 居中表达）、`inputOnCard`、`ctrl` 圆角、
+/// 文字 `body14`（行高 1.3）、占位 `text2`、光标 `brandInk`。
+///
+/// 与搜索框（`SlateSheetSearchBox`，44 / 横向 12 / `inputOnBg`）是两个档，
+/// 别看名字像就并成一个。
 class YmSheetInput extends StatelessWidget {
   const YmSheetInput({
     super.key,
@@ -293,32 +297,41 @@ class YmSheetInput extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = YmScope.of(context).colors;
+    // 资产里单行与多行是两件：`SlateInput`（46 / 横向 14 / 居中）与
+    // `SlateTextArea`（横向 14 + 纵向 14 / 顶部对齐 / 高度由行数决定）。
+    // 这里按 maxLines 分档，别用一套 padding 糊两种形态。
+    final multiline = maxLines > 1;
+    final field = TextField(
+      controller: controller,
+      autofocus: true,
+      maxLines: maxLines,
+      minLines: minLines,
+      onChanged: onChanged,
+      textInputAction:
+          multiline ? TextInputAction.newline : TextInputAction.done,
+      textAlignVertical: multiline ? TextAlignVertical.top : null,
+      style: TextStyle(fontSize: YmFont.body14, height: 1.3, color: c.text),
+      cursorColor: c.brandInk,
+      decoration: InputDecoration(
+        isDense: true,
+        contentPadding: EdgeInsets.zero,
+        border: InputBorder.none,
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: YmFont.body14, height: 1.3, color: c.text2),
+      ),
+    );
     return Container(
-      constraints: const BoxConstraints(minHeight: 44),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      constraints: const BoxConstraints(minHeight: 46),
+      padding: EdgeInsets.symmetric(horizontal: 14, vertical: multiline ? 14 : 0),
       decoration: BoxDecoration(
         // 弹层背景是 sheet 档：输入框用 inputOnCard（打样 .input 同值）。
         // inputOnBg 是页面底色那一档，铺在弹层上会比面板更深一档。
         color: c.inputOnCard,
         borderRadius: BorderRadius.circular(YmRadius.ctrl),
       ),
-      child: TextField(
-        controller: controller,
-        autofocus: true,
-        maxLines: maxLines,
-        minLines: minLines,
-        onChanged: onChanged,
-        textInputAction:
-            maxLines > 1 ? TextInputAction.newline : TextInputAction.done,
-        style: TextStyle(fontSize: YmFont.body14, color: c.text),
-        cursorColor: c.brandInk,
-        decoration: InputDecoration(
-          isDense: true,
-          border: InputBorder.none,
-          hintText: hint,
-          hintStyle: TextStyle(fontSize: YmFont.body14, color: c.text2),
-        ),
-      ),
+      // Align 居中：定高盒子里 Container 会把 TextField 顶到上沿（单行时看起来
+      // 「文字偏高」），资产件也是用 Align + contentPadding 0 表达到中。
+      child: multiline ? field : Align(alignment: Alignment.centerLeft, child: field),
     );
   }
 }
