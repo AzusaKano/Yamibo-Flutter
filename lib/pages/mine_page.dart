@@ -167,8 +167,8 @@ class _MinePageState extends State<MinePage> {
                         builder: (context, _) => YmActionRow(
                           title: '合集（实验）',
                           value: YmCollectionPrefs.instance.enabled
-                              ? '已开启 · 书架第 4 枚胶囊'
-                              : '已关闭 · 已有合集会保留',
+                              ? '已开启'
+                              : '已关闭',
                           onTap: () => YmCollectionPrefs.instance.setEnabled(
                             !YmCollectionPrefs.instance.enabled,
                           ),

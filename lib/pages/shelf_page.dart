@@ -441,7 +441,7 @@ class _ShelfPageState extends State<ShelfPage> {
           children: [
             YmStateView(
               title: '还没有合集',
-              desc: '合集是你自己编的一串帖子。用上面的 ＋ 新建或导入，也可以在帖子页加进来。',
+              desc: '合集是一种整理、分类论坛帖子的方式。用 ＋ 新建或导入，或者从帖子页添加。',
               actionLabel: '去看看帖子',
               onAction: () => rootTab.value = 3,
             ),

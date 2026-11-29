@@ -1019,13 +1019,13 @@ class CollectionSummary {
   CollectionEntryState stateOf(String tid) =>
       states[tid] ?? CollectionEntryState.unread;
 
-  /// 条目右位文案：`已读完` / `读到 nn%` / `未读` / `失效`。
+  /// 条目右位文案：`已看完` / `读到 nn%` / `未读` / `失效`。
   String stateText(String tid) {
     switch (stateOf(tid)) {
       case CollectionEntryState.invalid:
         return '失效';
       case CollectionEntryState.finished:
-        return '已读完';
+        return '已看完';
       case CollectionEntryState.reading:
         final record = ForumTrackStore.instance.recordOf(tid);
         final percent = (_percentOf(record) * 100).floor();

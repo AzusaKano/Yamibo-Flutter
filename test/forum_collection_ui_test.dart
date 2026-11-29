@@ -133,7 +133,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('条目状态读追帖进度：已读完 / 读到 60% / 未读', (tester) async {
+  testWidgets('条目状态读追帖进度：已看完 / 读到 60% / 未读', (tester) async {
     final store = ForumCollectionStore.instance;
     final tracks = ForumTrackStore.instance;
     final c = store.createCollection(name: '甲');
@@ -157,7 +157,7 @@ void main() {
     );
 
     await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
-    expect(find.text('已读完'), findsOneWidget);
+    expect(find.text('已看完'), findsOneWidget);
     expect(find.text('读到 60%'), findsOneWidget);
     expect(find.text('未读'), findsOneWidget);
     // 顶栏副行：读到的是最后读的那条（12）

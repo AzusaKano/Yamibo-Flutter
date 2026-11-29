@@ -371,7 +371,7 @@ void main() {
 
       final summary = CollectionSummary.of(store.byId(c.id)!);
       expect(summary.subtitle, '共 2 条 · 读到 第2话');
-      expect(summary.stateText('11'), '已读完');
+      expect(summary.stateText('11'), '已看完');
       expect(summary.stateText('12'), '读到 60%');
     });
 

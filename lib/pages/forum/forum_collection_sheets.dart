@@ -693,7 +693,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
   await showYmAlert(
     context,
     title: '导入完成',
-    content: '新增 1 个合集・${imported.entryCount} 个条目・${invalid.length} 个失效'
+    content: '新增 1 个合集 · 共 ${imported.entryCount} 条 · ${invalid.length} 个失效'
         '${YamiboCollectionCodec.legacyDecoded ? '\n\n这份文件的格式比较旧，已按旧版结构导入。' : ''}',
   );
 }

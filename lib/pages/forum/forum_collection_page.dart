@@ -97,7 +97,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
             ),
             YmMenuItemData(
               label: '批量编辑',
-              description: '拖动排序、改名、正则编号',
+              description: '排序、改名、编号',
               onTap: () => ymPush(
                 context,
                 ForumCollectionEditPage(collectionId: collection.id),
@@ -170,7 +170,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
       context,
       title: '删除合集',
       content: '「${collection.name.isEmpty ? '未命名合集' : collection.name}」会从书架移除，'
-          '条目与进度不会被删（原帖的阅读记录还在）。',
+          '阅读进度将会保留。',
       confirmText: '删除',
       danger: true,
     );
@@ -488,7 +488,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                             children: const [
                               YmStateView(
                                 title: '这个合集还没有条目',
-                                desc: '在帖子页点「加入合集」，就会收进来',
+                                desc: '在帖子页点「加入合集」，添加第一条内容。',
                               ),
                             ],
                           )
@@ -619,7 +619,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
           child: Text(
-            '长按条目可改名 / 调整顺序 / 移动到其他分组；右上角是合集级操作。',
+            '长按条目：改名、调整顺序、移动到其他分组。',
             style: TextStyle(fontSize: YmFont.micro11, height: 1.6, color: c.text3),
           ),
         ),
