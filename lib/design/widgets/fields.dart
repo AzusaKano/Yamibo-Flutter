@@ -5,6 +5,42 @@ import '../text_scale.dart';
 import '../theme.dart';
 import '../tokens.dart';
 
+/// 表单块：一行标签 + 一个控件。口径抄资产 `SlateField`（`controls/fields.dart:9-38`）：
+/// 标签 13·700 / `text2` / 行高 1.3，**标签到框 7**，块间 `margin` 默认上 14。
+class YmField extends StatelessWidget {
+  const YmField({
+    super.key,
+    this.label,
+    required this.child,
+    this.margin = const EdgeInsets.only(top: 14),
+  });
+
+  final String? label;
+  final Widget child;
+  final EdgeInsetsGeometry margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return Padding(
+      padding: margin,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (label != null) ...[
+            Text(
+              label!,
+              style: c.sub13Strong.copyWith(color: c.text2, height: 1.3),
+            ),
+            const SizedBox(height: 7),
+          ],
+          child,
+        ],
+      ),
+    );
+  }
+}
+
 /// 可点选择壳：**外观与输入框完全一致**，本身不接收输入，点一下弹选择。
 ///
 /// 口径抄资产 `SlatePickerField` / `_PickShell`（`controls/fields.dart:178-300`）：

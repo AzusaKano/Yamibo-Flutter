@@ -17,7 +17,6 @@ import '../../design/widgets/button.dart';
 import '../../design/pressable.dart';
 import '../../design/widgets/chip.dart';
 import '../../design/widgets/fields.dart';
-import '../../design/widgets/glyph.dart';
 import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/rows.dart';
@@ -533,106 +532,10 @@ Future<void> showCollectionPickSheet(
 
 String _nameOf(Collection c) => c.name.isEmpty ? '未命名合集' : c.name;
 
-/* --------------------------- 检查更新：规则 --------------------------- */
-
-/// 规则弹层的结果：保存一条，或删掉现有那条（删掉 = 关掉更新能力）。
-class CollectionUpdateRuleEdit {
-  const CollectionUpdateRuleEdit.save(this.rule) : remove = false;
-
-  const CollectionUpdateRuleEdit.remove()
-      : rule = null,
-        remove = true;
-
-  final UpdateRule? rule;
-  final bool remove;
-}
-
-/// 设置更新规则。
-///
-/// P0 只做一条规则：关键词 + 追加到哪个分组。`exclude` / `authorName` /
-/// 多条规则留到后面，数据格式已按数组存好，加字段不改格式。
-Future<CollectionUpdateRuleEdit?> showCollectionUpdateRuleSheet(
-  BuildContext context,
-  Collection collection,
-) async {
-  final existing =
-      collection.updateRules.isEmpty ? null : collection.updateRules.first;
-  final seed = existing ?? defaultUpdateRuleFor(collection);
-  final controller = TextEditingController(text: seed?.keyword ?? '');
-  final chaptersOnly = seed?.chaptersOnly ?? true;
-  var targetId = existing?.targetGroupId;
-
-  return showYmSheet<CollectionUpdateRuleEdit>(
-    context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        final keyword = controller.text.trim();
-        return _SheetBody(
-          children: [
-            YmSheetHeader(
-              title: '设置更新规则',
-              // 底部有「取消 / 保存」，头部不挂关闭钮，位置留给「删除规则」。
-              showClose: false,
-              trailing: existing == null
-                  ? null
-                  : YmSelectAction(
-                      label: '删除规则',
-                      kind: YmSelectActionKind.delete,
-                      onTap: () => Navigator.of(ctx)
-                          .pop(const CollectionUpdateRuleEdit.remove()),
-                    ),
-            ),
-            _RuleRow(
-              label: '关键词',
-              child: YmSheetInput(
-                controller: controller,
-                hint: '作品名，如 若能成为你',
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-            _RuleRow(
-              label: '追加到',
-              child: YmPickerField(
-                value: _updateGroupLabel(collection, targetId),
-                placeholder: '第一个分组',
-                // 规则目标组这一格带一枚下箭头：资产的选择壳没有这一位，
-                // 登记为例外 EU-1（理由见资产核对报告）。
-                trailing: YmGlyph.lineExpandChevron(
-                  color: YmScope.of(ctx).colors.text2,
-                ),
-                onTap: () async {
-                  final picked = await _pickUpdateTarget(ctx, collection);
-                  if (picked == null || !ctx.mounted) return;
-                  setState(() => targetId = picked.isEmpty ? null : picked);
-                },
-              ),
-            ),
-            _SheetActions(
-              cancelText: '取消',
-              confirmText: '保存',
-              confirmEnabled: keyword.isNotEmpty,
-              onCancel: () => Navigator.of(ctx).pop(),
-              onConfirm: () => Navigator.of(ctx).pop(
-                CollectionUpdateRuleEdit.save(
-                  UpdateRule(
-                    keyword: keyword,
-                    exclude: existing?.exclude ?? const <String>[],
-                    authorName: existing?.authorName ?? '',
-                    chaptersOnly: chaptersOnly,
-                    targetGroupId: targetId,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-}
+/* --------------------------- 检查更新：选组 --------------------------- */
 
 /// 组显示名：null = 第一个分组；组名空的叫「未分组」。
-String _updateGroupLabel(Collection collection, String? groupId) {
+String ymUpdateGroupLabel(Collection collection, String? groupId) {
   if (groupId == null) return '第一个分组';
   for (final g in collection.groups) {
     if (g.id == groupId) return g.name.trim().isEmpty ? '未分组' : g.name.trim();
@@ -642,7 +545,12 @@ String _updateGroupLabel(Collection collection, String? groupId) {
 }
 
 /// 选目标分组。返回组 id，`''` = 第一个分组，null = 取消。
-Future<String?> _pickUpdateTarget(BuildContext context, Collection collection) {
+///
+/// 规则页与「追加到」共用；点选即走，所以头部带关闭钮。
+Future<String?> showCollectionTargetGroupSheet(
+  BuildContext context, {
+  required List<CollectionGroup> groups,
+}) {
   return showYmSheet<String>(
     context,
     builder: (ctx) => _SheetBody(
@@ -662,7 +570,7 @@ Future<String?> _pickUpdateTarget(BuildContext context, Collection collection) {
                     onTap: () => Navigator.of(rowCtx).pop(''),
                   ),
                 ),
-                for (final g in collection.groups)
+                for (final g in groups)
                   Builder(
                     builder: (rowCtx) => YmActionRow(
                       title: g.name.trim().isEmpty ? '未分组' : g.name.trim(),
@@ -736,7 +644,7 @@ Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
                     for (final candidate in result.candidates)
                       _UpdateCandidateRow(
                         candidate: candidate,
-                        groupName: _updateGroupLabel(
+                        groupName: ymUpdateGroupLabel(
                           collection,
                           candidate.targetGroupId,
                         ),

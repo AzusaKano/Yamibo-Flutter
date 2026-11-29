@@ -22,6 +22,7 @@ import '../routes.dart' show ymPush;
 import 'forum_collection_edit_page.dart';
 import 'forum_collection_info_page.dart';
 import 'forum_collection_sheets.dart';
+import 'forum_collection_update_rules_page.dart';
 import 'forum_thread_page.dart' show ForumThreadPage;
 
 /// 合集内页：组头（可折叠）+ 条目行，序号是合集内全局顺序。
@@ -134,7 +135,10 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
             ),
             YmMenuItemData(
               label: '设置更新规则',
-              onTap: () => _editUpdateRules(collection),
+              onTap: () => ymPush(
+                context,
+                ForumCollectionUpdateRulesPage(collectionId: collection.id),
+              ),
             ),
             YmMenuItemData(
               label: '选择条目',
@@ -188,21 +192,6 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   }
 
   /* ------------------------------ 检查更新 ------------------------------ */
-
-  Future<void> _editUpdateRules(Collection collection) async {
-    final edit = await showCollectionUpdateRuleSheet(context, collection);
-    if (edit == null || !mounted) return;
-    if (edit.remove) {
-      // 删掉规则 = 关掉更新能力，「检查更新」随之灰显。`lastCheckedAt` 不连带清。
-      ForumCollectionStore.instance
-          .setUpdateRules(collection.id, const <UpdateRule>[]);
-      return;
-    }
-    final rule = edit.rule;
-    if (rule == null) return;
-    ForumCollectionStore.instance
-        .setUpdateRules(collection.id, <UpdateRule>[rule]);
-  }
 
   Future<void> _checkUpdate(Collection collection) async {
     if (_checking) return;

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
 import 'package:yamibo_flutter/data/forum/forum_models.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_update_rules_page.dart';
 import 'package:yamibo_flutter/data/http.dart' show YmHttpError;
 
 /// 假搜索：按关键词给一页结果，关键词登记为 null 表示这条规则要失败。
@@ -104,6 +105,15 @@ void main() {
       expect(defaultUpdateRuleFor(typed('资源'))!.chaptersOnly, isFalse);
       expect(defaultUpdateRuleFor(typed('漫画'))!.chaptersOnly, isTrue);
       expect(defaultUpdateRuleFor(typed(''))!.chaptersOnly, isTrue);
+    });
+  });
+
+  group('排除词解析', () {
+    test('顿号 / 半角逗号 / 全角逗号 / 换行都切，空格不切', () {
+      expect(ymParseExcludeWords('番外、公告，通知,其他\n备注'),
+          <String>['番外', '公告', '通知', '其他', '备注']);
+      expect(ymParseExcludeWords('若能 成为你'), <String>['若能 成为你']);
+      expect(ymParseExcludeWords('  '), isEmpty);
     });
   });
 

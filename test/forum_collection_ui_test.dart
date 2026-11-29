@@ -19,6 +19,7 @@ import 'package:yamibo_flutter/design/widgets/nav_icon.dart';
 import 'package:yamibo_flutter/design/widgets/top_bar.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_info_page.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_update_rules_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_sheets.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
 import 'package:yamibo_flutter/pages/routes.dart' show ymPush;
@@ -545,100 +546,139 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('规则弹层：关键词预填书名；取消不落规则，保存后「检查更新」可点', (tester) async {
-    final store = ForumCollectionStore.instance;
-    final c = store.createCollection(name: '【个人汉化】若能成为你 第8话');
-    final checker = _CountingChecker();
+  /// 规则页保存后会 pop，走一次真实推入。
+  Future<void> pumpRulesPage(WidgetTester tester, String collectionId) async {
     await pumpPage(
       tester,
-      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => ymPush(
+                ctx,
+                ForumCollectionUpdateRulesPage(collectionId: collectionId),
+              ),
+              child: const Text('打开更新规则'),
+            ),
+          ),
+        ),
+      ),
     );
+    await tester.tap(find.text('打开更新规则'));
+    await tester.pumpAndSettle();
+  }
 
-    Future<void> openRuleSheet() async {
-      await tester.tap(find.byType(YmMenuIconTrigger));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('设置更新规则'));
-      await tester.pumpAndSettle();
-    }
+  testWidgets('更新规则页：说明两句、关键词预填书名，直接保存成一条规则', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '【个人汉化】若能成为你 第8话');
+    await pumpRulesPage(tester, c.id);
 
-    await openRuleSheet();
+    expect(find.text('更新规则'), findsOneWidget);
+    expect(find.textContaining('查找未收录的新帖，按规则自动归入合集。'), findsOneWidget);
+    expect(find.textContaining('每条帖子仅会被命中一次'), findsOneWidget);
     // 预填只是输入框里的初始文字
     expect(find.text('若能成为你'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(store.byId(c.id)!.updateRules, isEmpty);
+    expect(find.text('规则 1'), findsOneWidget);
 
-    await openRuleSheet();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     final rules = store.byId(c.id)!.updateRules;
     expect(rules.length, 1);
     expect(rules.single.keyword, '若能成为你');
     expect(rules.single.chaptersOnly, isTrue);
-
-    // 保存后入口立刻可点（不再有「先设置更新规则」这句）
-    await tester.tap(find.byType(YmMenuIconTrigger));
-    await tester.pumpAndSettle();
-    expect(find.text('先设置更新规则'), findsNothing);
-    // 菜单行回调在菜单关完之后才跑，必须等动画结束
-    await tester.tap(find.text('检查更新'));
-    await tester.pumpAndSettle();
-    expect(checker.calls, 1);
-    expect(find.text('已是最新'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('打开更新规则'), findsOneWidget, reason: '保存后回到上一页');
     await drain(tester);
   });
 
-  testWidgets('规则弹层：能改「追加到」的分组，保存后规则指向那个组', (tester) async {
+  testWidgets('更新规则页：不动就返回，不落规则也不问放弃', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    await pumpRulesPage(tester, c.id);
+
+    await tester.tap(find.byType(YmBackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃修改'), findsNothing);
+    expect(store.byId(c.id)!.updateRules, isEmpty);
+    await drain(tester);
+  });
+
+  testWidgets('更新规则页：目标组 / 排除词 / 作者 / 话数一次保存', (tester) async {
     final store = ForumCollectionStore.instance;
     final c = store.createCollection(name: '甲');
     final g = store.addGroup(c.id, '番外')!;
+    await pumpRulesPage(tester, c.id);
 
-    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
-    await tester.tap(find.byType(YmMenuIconTrigger));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('设置更新规则'));
+    // 三个输入框按顺序：关键词 / 排除词 / 作者
+    await tester.enterText(find.byType(TextField).at(1), '番外、公告');
+    await tester.enterText(find.byType(TextField).at(2), 'ろここ');
     await tester.pumpAndSettle();
 
-    // 初始是「第一个分组」，点开选组弹层
-    expect(find.text('第一个分组'), findsOneWidget);
     await tester.tap(find.text('第一个分组'));
     await tester.pumpAndSettle();
-    // 选组弹层列出合集里的分组
     expect(find.text('番外'), findsOneWidget);
     await tester.tap(find.text('番外'));
     await tester.pumpAndSettle();
-    expect(find.text('番外'), findsOneWidget, reason: '选完回到规则弹层，显示已选的分组');
+    expect(find.text('番外'), findsOneWidget, reason: '选完显示已选的分组');
+
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(store.byId(c.id)!.updateRules.single.targetGroupId, g);
+
+    final rule = store.byId(c.id)!.updateRules.single;
+    expect(rule.targetGroupId, g);
+    expect(rule.exclude, <String>['番外', '公告']);
+    expect(rule.authorName, 'ろここ');
+    expect(rule.chaptersOnly, isFalse);
     await drain(tester);
   });
 
-  testWidgets('规则弹层：删掉唯一那条 → 「检查更新」回到灰显，lastCheckedAt 保留',
-      (tester) async {
+  testWidgets('更新规则页：多条按顺序保存，删一条不影响另一条', (tester) async {
     final store = ForumCollectionStore.instance;
     final c = store.createCollection(name: '甲');
     store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
     store.markChecked(c.id);
     final checkedAt = store.byId(c.id)!.lastCheckedAt;
+    await pumpRulesPage(tester, c.id);
 
-    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
-    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.tap(find.text('加一条规则'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置更新规则'));
-    await tester.pumpAndSettle();
+    expect(find.text('规则 1'), findsOneWidget);
+    expect(find.text('规则 2'), findsOneWidget);
 
-    await tester.tap(find.text('删除规则'));
+    // 第二张卡的关键词是第 4 个输入框（每张卡：关键词 / 排除词 / 作者）
+    await tester.enterText(find.byType(TextField).at(3), '乙');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+      store.byId(c.id)!.updateRules.map((r) => r.keyword),
+      <String>['甲', '乙'],
+      reason: '规则按数组顺序执行，新加的排在后面',
+    );
+
+    // 再进：删掉第一条，剩下那条原样保留
+    await tester.tap(find.text('打开更新规则'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.updateRules.single.keyword, '乙');
+
+    // 再进：删光 → 「检查更新」回灰显，上次检查时间不连带清
+    await tester.tap(find.text('打开更新规则'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有规则。加一条后，菜单里的「检查更新」就能用。'), findsOneWidget);
+    await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
     expect(store.byId(c.id)!.updateRules, isEmpty);
-    expect(store.byId(c.id)!.lastCheckedAt, checkedAt);
-
-    await tester.tap(find.byType(YmMenuIconTrigger));
-    await tester.pumpAndSettle();
-    expect(find.text('先设置更新规则'), findsOneWidget);
+    expect(store.byId(c.id)!.lastCheckedAt, checkedAt, reason: '删规则不连带清上次检查');
+    expect(find.text('打开更新规则'), findsOneWidget);
     await drain(tester);
   });
 

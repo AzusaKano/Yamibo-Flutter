@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../data/forum/forum_collection.dart';
-import '../../design/theme.dart';
-import '../../design/tokens.dart';
 import '../../design/pressable.dart';
 import '../../design/widgets/chip.dart';
+import '../../design/widgets/fields.dart';
 import '../../design/widgets/selection.dart' show YmTopBarAction;
 import '../../design/widgets/sheet.dart';
 import '../../design/widgets/top_bar.dart';
@@ -123,7 +122,6 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
 
   @override
   Widget build(BuildContext context) {
-    final c = YmScope.of(context).colors;
     final collection = _collection;
     return PopScope(
       canPop: false,
@@ -153,59 +151,66 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                       children: [
-                        _label('名称', c),
-                        const SizedBox(height: 7),
-                        YmSheetInput(
-                          controller: _name,
-                          hint: '合集名，可留空',
-                          autofocus: false,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        const SizedBox(height: 14),
-                        _label('简介', c),
-                        const SizedBox(height: 7),
-                        YmSheetInput(
-                          controller: _intro,
-                          hint: '一句说明（可留空）',
-                          maxLines: 3,
-                          minLines: 2,
-                          autofocus: false,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        const SizedBox(height: 14),
-                        _label('类型', c),
-                        const SizedBox(height: 7),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final preset in kCollectionKindPresets)
-                              YmChip(
-                                style: YmChipStyle.line,
-                                pressKind: YmPressKind.solid,
-                                label: preset,
-                                active: !_customOpen && _kind == preset,
-                                onTap: () => _pickPreset(preset),
-                              ),
-                            YmChip(
-                              style: YmChipStyle.line,
-                              pressKind: YmPressKind.solid,
-                              label: '自定义',
-                              active: _customOpen,
-                              onTap: _toggleCustom,
-                            ),
-                          ],
-                        ),
-                        // 只点开过自定义才出现输入框，平时不占地方。
-                        if (_customOpen) ...[
-                          const SizedBox(height: 10),
-                          YmSheetInput(
-                            controller: _custom,
-                            hint: '如 广播剧',
-                            onChanged: (text) =>
-                                setState(() => _kind = text.trim()),
+                        YmField(
+                          label: '名称',
+                          margin: EdgeInsets.zero,
+                          child: YmSheetInput(
+                            controller: _name,
+                            hint: '合集名，可留空',
+                            autofocus: false,
+                            onChanged: (_) => setState(() {}),
                           ),
-                        ],
+                        ),
+                        YmField(
+                          label: '简介',
+                          child: YmSheetInput(
+                            controller: _intro,
+                            hint: '一句说明（可留空）',
+                            maxLines: 3,
+                            minLines: 2,
+                            autofocus: false,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                        YmField(
+                          label: '类型',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final preset in kCollectionKindPresets)
+                                    YmChip(
+                                      style: YmChipStyle.line,
+                                      pressKind: YmPressKind.solid,
+                                      label: preset,
+                                      active: !_customOpen && _kind == preset,
+                                      onTap: () => _pickPreset(preset),
+                                    ),
+                                  YmChip(
+                                    style: YmChipStyle.line,
+                                    pressKind: YmPressKind.solid,
+                                    label: '自定义',
+                                    active: _customOpen,
+                                    onTap: _toggleCustom,
+                                  ),
+                                ],
+                              ),
+                              // 只点开过自定义才出现输入框，平时不占地方。
+                              if (_customOpen) ...[
+                                const SizedBox(height: 10),
+                                YmSheetInput(
+                                  controller: _custom,
+                                  hint: '如 广播剧',
+                                  onChanged: (text) =>
+                                      setState(() => _kind = text.trim()),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ],
                     ),
             ),
@@ -214,10 +219,4 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
       ),
     );
   }
-
-  Widget _label(String text, YmColors colors) => Text(
-        text,
-        // 资产 `SlateField` 的表单标签：13·700，「标签到框」7。
-        style: colors.sub13Strong.copyWith(color: colors.text2, height: 1.3),
-      );
 }
