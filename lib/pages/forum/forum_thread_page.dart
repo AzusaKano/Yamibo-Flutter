@@ -4,6 +4,7 @@ import 'dart:math' show max;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 
+import '../../data/collection_prefs.dart';
 import '../../data/forum/forum_api.dart';
 import '../../data/forum/forum_auth.dart';
 import '../../data/forum/forum_http.dart' show kForumBase;
@@ -33,6 +34,7 @@ import '../../design/widgets/menu.dart'
         showYmMenu;
 import 'forum_image_viewer.dart' show openForumImageViewer;
 import 'forum_check_sheet.dart' show showForumCheckSheet;
+import 'forum_collection_sheets.dart' show showCollectionPickSheet;
 import 'forum_offline_sheet.dart' show showForumOfflineSheet;
 import 'forum_reader_page.dart' show ForumReaderPage;
 import '../../design/widgets/lists.dart';
@@ -1050,6 +1052,21 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
         origin: YmMenuOrigin.topRight,
       ),
       sections: [
+        if (YmCollectionPrefs.instance.enabled)
+          YmMenuSection(
+            items: [
+              YmMenuItemData(
+                label: '加入合集',
+                description: '新建合集，或追加到已有合集的末尾',
+                onTap: () => showCollectionPickSheet(
+                  context,
+                  tid: widget.tid,
+                  title: _title,
+                ),
+              ),
+            ],
+            separatorAfter: true,
+          ),
         YmMenuSection(
           items: [
             // 只看楼主：客户端筛选，checked 表示开启态（与站方「看全部」同一语义）

@@ -25,10 +25,15 @@
 !/test/cn_test.dart
 !/test/download_foreground_test.dart
 !/test/forum_body_scale_test.dart
+!/test/forum_collection_test.dart
+!/test/forum_collection_ui_test.dart
 !/test/forum_color_test.dart
 !/test/forum_profile_page_test.dart
 !/test/forum_profile_parse_test.dart
 !/test/forum_rate_test.dart
+!/test/forum_search_page_test.dart
+!/test/forum_search_parse_test.dart
+!/test/forum_search_rate_test.dart
 !/test/forum_track_test.dart
 !/test/forum_viewer_test.dart
 !/test/hscroll_fade_test.dart

@@ -507,3 +507,81 @@ class ForumThreadPage {
 
   bool get hasNext => totalPages > 0 && page < totalPages;
 }
+
+// ---------------------------------------------------------------------------
+// 搜索（全站搜索，A 路径全原生）
+// ---------------------------------------------------------------------------
+
+/// 一次搜索的会话：`searchid` 是站点结果页的会话号，翻页只带它 + 页码。
+///
+/// [resultPath] 是 POST 返回的 `Location` 归一化后的路径（补过前导斜杠）。
+/// 站点给的是**相对地址**（`search.php?mod=forum&searchid=N&…`），不补斜杠会拼出
+/// 主机 `bbs.yamibo.comsearch.php`——2026-11-28 真机探针踩过。
+class ForumSearchSession {
+  const ForumSearchSession({
+    required this.searchId,
+    required this.keyword,
+    this.total,
+    this.resultPath = '',
+  });
+
+  final String searchId;
+  final String keyword;
+
+  /// 结果总数（结果页计数文案里的数字）。取不到是 null，不编。
+  final int? total;
+
+  final String resultPath;
+
+  ForumSearchSession copyWith({int? total}) => ForumSearchSession(
+    searchId: searchId,
+    keyword: keyword,
+    total: total ?? this.total,
+    resultPath: resultPath,
+  );
+}
+
+/// 结果列表里的一行。字段名沿用站点语义，界面层自己排版。
+class ForumSearchItem {
+  const ForumSearchItem({
+    required this.tid,
+    this.title = '',
+    this.authorName = '',
+    this.uid = '',
+    this.forumName = '',
+    this.fid = '',
+    this.timeText = '',
+    this.views = '',
+    this.replies = '',
+  });
+
+  final String tid;
+  final String title;
+  final String authorName;
+  final String uid;
+  final String forumName;
+  final String fid;
+
+  /// 站点原文（如 `2026-11-7 04:34`），不转格式、不猜时区。
+  final String timeText;
+
+  /// 浏览 / 回复数：**保留站点原文**（`680` / `1.2万` 之类都可能出现），不折算。
+  final String views;
+  final String replies;
+}
+
+/// 结果页的一页。[hasNext] 判据是分页条里有没有**带 href 的**「下一页」
+/// （末页那枚是 `class="grey"` 的无 href 灰钮）。
+class ForumSearchResults {
+  const ForumSearchResults({
+    required this.items,
+    this.total,
+    this.hasNext = false,
+    this.page = 1,
+  });
+
+  final List<ForumSearchItem> items;
+  final int? total;
+  final bool hasNext;
+  final int page;
+}

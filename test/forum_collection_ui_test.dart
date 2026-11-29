@@ -1,0 +1,385 @@
+// 合集界面回归（不联网）：入口随开关出现 / 列表副行 / 内页组头折叠与条目状态。
+// 只断言协议与状态，不碰任何观感数值。
+import 'dart:async' show Completer;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/data/app_state.dart';
+import 'package:yamibo_flutter/data/collection_prefs.dart';
+import 'package:yamibo_flutter/data/forum/forum_http.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
+import 'package:yamibo_flutter/data/forum/forum_track.dart';
+import 'package:yamibo_flutter/design/theme.dart';
+import 'package:yamibo_flutter/design/widgets/menu.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_sheets.dart';
+import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
+import 'package:yamibo_flutter/pages/shelf_page.dart';
+
+void main() {
+  setUpAll(() {
+    // 内页进页面会顺手抓一次封面；测试里把站点通道拦掉，空页即「没有首图」，
+    // 不走真网络（真网络会留 pending timer）。
+    ForumHttp.debugHandler = (url) async =>
+        ForumRawResponse(status: 200, body: '');
+  });
+
+  tearDownAll(() => ForumHttp.debugHandler = null);
+
+  setUp(() {
+    rootTab.value = 0;
+    ForumCollectionStore.resetForTest();
+    ForumTrackStore.resetForTest();
+    YmCollectionPrefs.resetForTest();
+  });
+
+  tearDown(() {
+    ForumCollectionStore.resetForTest();
+    ForumTrackStore.resetForTest();
+    YmCollectionPrefs.resetForTest();
+  });
+
+  Future<void> pumpPage(WidgetTester tester, Widget page) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final colors = ymPalette(YmThemeId.yamibo, Brightness.light);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildYmTheme(colors, Brightness.light),
+        builder: (context, child) => YmScope(
+          colors: colors,
+          themeId: YmThemeId.yamibo,
+          onThemeChanged: (_) {},
+          child: child ?? const SizedBox.shrink(),
+        ),
+        // 书架页在真机上挂在 Scaffold 的 body 里，页面自己不是 Scaffold；
+        // 搜索态的输入框也需要 Material 祖先。
+        home: Scaffold(body: page),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// 用例收尾：掐掉防抖计时器（FakeAsync 下留着会被判「Timer 仍在排队」）。
+  Future<void> drain(WidgetTester tester) async {
+    ForumCollectionStore.resetForTest();
+    ForumTrackStore.resetForTest();
+    YmCollectionPrefs.resetForTest();
+    await tester.pump();
+  }
+
+  testWidgets('开关关：书架只有三枚胶囊；打开后出现「合集」；关掉数据仍在', (tester) async {
+    await pumpPage(tester, const ShelfPage());
+    expect(find.text('本地'), findsOneWidget);
+    expect(find.text('在线（书签）'), findsOneWidget);
+    expect(find.text('追帖'), findsOneWidget);
+    expect(find.text('合集'), findsNothing);
+
+    YmCollectionPrefs.instance.setEnabled(true);
+    await tester.pumpAndSettle();
+    expect(find.text('合集'), findsOneWidget);
+
+    // 关掉入口但数据不删
+    ForumCollectionStore.instance.createCollection(name: '甲');
+    YmCollectionPrefs.instance.setEnabled(false);
+    await tester.pumpAndSettle();
+    expect(find.text('合集'), findsNothing);
+    expect(ForumCollectionStore.instance.collections.length, 1);
+
+    YmCollectionPrefs.instance.setEnabled(true);
+    await tester.pumpAndSettle();
+    expect(find.text('合集'), findsOneWidget);
+    expect(ForumCollectionStore.instance.collections.length, 1);
+    await drain(tester);
+  });
+
+  testWidgets('合集列表：新建合集后出现一行，副行是「空合集」', (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    ForumCollectionStore.instance.createCollection(name: '若能成为你');
+    await pumpPage(tester, const ShelfPage());
+
+    await tester.tap(find.text('合集'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('若能成为你'), findsOneWidget);
+    expect(find.text('空合集'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('内页：组头可折叠，折叠后条目消失、组头保留', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.addGroup(c.id, '正篇')!;
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话', groupId: g);
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('第1话'), findsOneWidget);
+    expect(find.text('第2话'), findsOneWidget);
+
+    await tester.tap(find.text('正篇'));
+    await tester.pumpAndSettle();
+    expect(find.text('第1话'), findsNothing);
+    expect(find.text('正篇'), findsOneWidget);
+    expect(store.byId(c.id)!.isCollapsed(g), isTrue);
+
+    await tester.tap(find.text('正篇'));
+    await tester.pumpAndSettle();
+    expect(find.text('第1话'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('条目状态读追帖进度：已看完 / 读到 60% / 未读', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+    store.addEntry(collectionId: c.id, tid: '13', title: '第3话');
+
+    tracks.recordReaderProgress(
+      tid: '11',
+      tocPid: 'p1',
+      tocIndex: 0,
+      tocTitle: '',
+      percent: 1.0,
+    );
+    tracks.recordReaderProgress(
+      tid: '12',
+      tocPid: 'p2',
+      tocIndex: 1,
+      tocTitle: '',
+      percent: 0.6,
+    );
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('已看完'), findsOneWidget);
+    expect(find.text('读到 60%'), findsOneWidget);
+    expect(find.text('未读'), findsOneWidget);
+    // 顶栏副行：读到的是最后读的那条（12）
+    expect(find.text('共 3 条 · 读到 第2话'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('空合集进内页是空态', (tester) async {
+    final c = ForumCollectionStore.instance.createCollection(name: '甲');
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('这个合集还没有条目'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('只读过楼层的条目显示「已读」，不写「未读」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '21', title: '普通帖');
+    // 普通帖子页写的是楼层进度，readerPercent 一直是 0
+    tracks.recordRead(tid: '21', pid: 'p9', floor: 128, page: 7, totalPages: 12);
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('已读'), findsOneWidget);
+    expect(find.text('未读'), findsNothing);
+    await drain(tester);
+  });
+
+  testWidgets('合集 tab 的搜索按合集名与简介筛，副行报「找到 N 个」', (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    final store = ForumCollectionStore.instance;
+    store.createCollection(name: '若能成为你');
+    store.createCollection(name: '短篇集 · ろここ');
+
+    await pumpPage(tester, const ShelfPage());
+    await tester.tap(find.text('合集'));
+    await tester.pumpAndSettle();
+    expect(find.text('短篇集 · ろここ'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '若能');
+    await tester.pumpAndSettle();
+
+    expect(find.text('若能成为你'), findsOneWidget);
+    expect(find.text('短篇集 · ろここ'), findsNothing);
+    expect(find.text('找到 1 个'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('失效条目：灰显标签 + 「移除」，不静默消失', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+    store.replaceInvalid(c.id, <String>{'12'});
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.text('失效'), findsOneWidget);
+    expect(find.text('移除'), findsOneWidget);
+    expect(find.text('第2话'), findsOneWidget);
+    expect(find.text('共 2 条 · 还没开始读 · 1 条失效'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('批量编辑：改名后点保存才写回 store', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '11', title: '旧名', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    // 组名与条目名各一个输入框，条目那个在后面
+    await tester.enterText(find.byType(TextField).last, '第1话');
+    await tester.pumpAndSettle();
+
+    // 未保存时 store 不能变
+    expect(store.byId(c.id)!.flatEntries.single.title, '旧名');
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.flatEntries.single.title, '第1话');
+    await drain(tester);
+  });
+
+  testWidgets('批量编辑：组头圆圈全选整组，出现「已选 N 条」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    await tester.tap(find.bySemanticsLabel('全选分组「未分组」'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 条'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('内页：选择条目后底部条出现，移出仅动结构', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final tracks = ForumTrackStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+    store.addEntry(collectionId: c.id, tid: '12', title: '第2话');
+    tracks.track(tid: '11', title: '帖子甲');
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    // 打开 ⋯ 菜单进选择模式
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择条目'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('第1话'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+
+    await tester.tap(find.text('移出'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出').last);
+    await tester.pumpAndSettle();
+
+    expect(
+      store.byId(c.id)!.flatEntries.map((e) => e.tid),
+      <String>['12'],
+    );
+    expect(tracks.isTracked('11'), isTrue);
+    await drain(tester);
+  });
+
+  testWidgets('封面缩图：宽度按 92 缩、编码成 PNG，解码后尺寸对得上', (tester) async {
+    // 图片解码走的是真实异步（引擎回调），必须放在 runAsync 里，否则永远不完成。
+    await tester.runAsync(() async {
+      // 用原始像素造一张 400×600 的图，不用 PictureRecorder（测试环境没有光栅表面）。
+      const width = 400;
+      const height = 600;
+      final pixels = Uint8List(width * height * 4);
+      for (var i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 0x88;
+        pixels[i + 1] = 0x44;
+        pixels[i + 2] = 0x22;
+        pixels[i + 3] = 0xFF;
+      }
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+        completer.complete,
+      );
+      final image = await completer.future;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+
+      final shrunk = await ymShrinkCover(data!.buffer.asUint8List());
+      expect(shrunk, isNotNull);
+      final size = await ymCoverSizeOf(shrunk!);
+      expect(size, isNotNull);
+      expect(size!.$1, kCollectionCoverWidth);
+      expect(size.$2, 138); // 400×600 等比缩到宽 92
+    });
+  });
+
+  testWidgets('批量改名弹层：点预设后预览跟着变', (tester) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionRenameSheet(
+                ctx,
+                samples: const <String>['第7话', '第8话', '第9话', '第10话'],
+                count: 4,
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('第N话'), findsOneWidget);
+
+    // 补零预设：开始数字填 01，预览要跟着补零，并且最多只列三行
+    await tester.tap(find.text('第NN话（补零）'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 第01话'), findsOneWidget);
+
+    // 换成纯编号：整名变成序号
+    await tester.tap(find.text('纯编号'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 1'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('导入面板：有「从文件选择」，通道缺失时留在面板不走', (tester) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('从文件选择'), findsOneWidget);
+    expect(find.text('从文件导入'), findsOneWidget);
+
+    // 测试环境没有原生通道：选文件返回 null，面板不该关。
+    await tester.tap(find.text('从文件选择'));
+    await tester.pumpAndSettle();
+    expect(find.text('从文件导入'), findsOneWidget);
+    await drain(tester);
+  });
+}
