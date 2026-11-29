@@ -75,7 +75,7 @@ class YmCollectionRow extends StatelessWidget {
             ),
             const SizedBox(width: 4),
             Text(
-              _recentTime(collection.updatedAt),
+              ymRecentTimeText(collection.updatedAt),
               style: TextStyle(fontSize: YmFont.micro11, color: c.text3),
             ),
           ],
@@ -380,17 +380,5 @@ class YmCollectionEntryRow extends StatelessWidget {
   }
 }
 
-/// 最近更新时间：今天出时刻，昨天出「昨天」，更早出「M/D」。
-String _recentTime(int ms) {
-  if (ms <= 0) return '';
-  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
-  final now = DateTime.now();
-  String dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
-  if (dayKey(dt) == dayKey(now)) {
-    return '${dt.hour.toString().padLeft(2, '0')}:'
-        '${dt.minute.toString().padLeft(2, '0')}';
-  }
-  final yesterday = now.subtract(const Duration(days: 1));
-  if (dayKey(dt) == dayKey(yesterday)) return '昨天';
-  return '${dt.month}/${dt.day}';
-}
+/// 最近更新时间走 [ymRecentTimeText]：今天出时刻、昨天出「昨天」、更早出「M/D」。
+/// 内页的「上次检查」是同一份口径（那边要多一个「今天」前缀），别再写第二份。

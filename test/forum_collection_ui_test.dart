@@ -11,6 +11,7 @@ import 'package:yamibo_flutter/data/collection_prefs.dart';
 import 'package:yamibo_flutter/data/forum/forum_http.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
@@ -382,4 +383,284 @@ void main() {
     expect(find.text('从文件导入'), findsOneWidget);
     await drain(tester);
   });
+
+  /* ------------------------------ 检查更新 ------------------------------ */
+
+  testWidgets('菜单两行常驻：无规则时「检查更新」灰显，点了不发请求', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '若能成为你');
+    final checker = _CountingChecker();
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('检查更新'), findsOneWidget);
+    expect(find.text('设置更新规则'), findsOneWidget);
+    expect(find.text('先设置更新规则'), findsOneWidget);
+
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(checker.calls, 0, reason: '没有规则就不该发请求');
+    await drain(tester);
+  });
+
+  testWidgets('规则弹层：关键词预填书名；取消不落规则，保存后「检查更新」可点', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '【个人汉化】若能成为你 第8话');
+    final checker = _CountingChecker();
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+
+    Future<void> openRuleSheet() async {
+      await tester.tap(find.byType(YmMenuIconTrigger));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设置更新规则'));
+      await tester.pumpAndSettle();
+    }
+
+    await openRuleSheet();
+    // 预填只是输入框里的初始文字
+    expect(find.text('若能成为你'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.updateRules, isEmpty);
+
+    await openRuleSheet();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final rules = store.byId(c.id)!.updateRules;
+    expect(rules.length, 1);
+    expect(rules.single.keyword, '若能成为你');
+    expect(rules.single.chaptersOnly, isTrue);
+
+    // 保存后入口立刻可点（不再有「先设置更新规则」这句）
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('先设置更新规则'), findsNothing);
+    // 菜单行回调在菜单关完之后才跑，必须等动画结束
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(checker.calls, 1);
+    expect(find.text('已是最新'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('规则弹层：能改「追加到」的分组，保存后规则指向那个组', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.addGroup(c.id, '番外')!;
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置更新规则'));
+    await tester.pumpAndSettle();
+
+    // 初始是「第一个分组」，点开选组弹层
+    expect(find.text('第一个分组'), findsOneWidget);
+    await tester.tap(find.text('第一个分组'));
+    await tester.pumpAndSettle();
+    // 选组弹层列出合集里的分组
+    expect(find.text('番外'), findsOneWidget);
+    await tester.tap(find.text('番外'));
+    await tester.pumpAndSettle();
+    expect(find.text('番外'), findsOneWidget, reason: '选完回到规则弹层，显示已选的分组');
+
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.updateRules.single.targetGroupId, g);
+    await drain(tester);
+  });
+
+  testWidgets('规则弹层：删掉唯一那条 → 「检查更新」回到灰显，lastCheckedAt 保留',
+      (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    store.markChecked(c.id);
+    final checkedAt = store.byId(c.id)!.lastCheckedAt;
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置更新规则'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('删除规则'));
+    await tester.pumpAndSettle();
+
+    expect(store.byId(c.id)!.updateRules, isEmpty);
+    expect(store.byId(c.id)!.lastCheckedAt, checkedAt);
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('先设置更新规则'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('检查中：顶栏换成「检查中 1/1」，⋯ 不可点', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    final checker = _CountingChecker(gate: Completer<CollectionUpdateResult>());
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    // 闸门没放行：检查一直停在第一条规则上
+    await tester.pumpAndSettle();
+
+    expect(find.text('检查中 1/1'), findsOneWidget);
+    expect(find.byType(YmMenuIconTrigger), findsNothing);
+
+    checker.gate!.complete(const CollectionUpdateResult());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('已是最新'), findsOneWidget);
+    expect(find.byType(YmMenuIconTrigger), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('结果弹层：默认全勾、取消单条后数字变、全选两向都对', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g1 = store.byId(c.id)!.groups.first.id;
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    final checker = _CountingChecker(
+      result: CollectionUpdateResult(
+        candidates: <CollectionUpdateCandidate>[
+          CollectionUpdateCandidate(
+            tid: '2',
+            title: '第2话',
+            ruleKeyword: '甲',
+            targetGroupId: g1,
+          ),
+          CollectionUpdateCandidate(
+            tid: '3',
+            title: '第3话',
+            ruleKeyword: '甲',
+            targetGroupId: g1,
+          ),
+        ],
+        rulesRun: 1,
+      ),
+    );
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('发现 2 条更新'), findsOneWidget);
+    expect(find.text('加入 2 条'), findsOneWidget);
+    expect(find.text('取消全选'), findsOneWidget);
+
+    // 取消一条
+    await tester.tap(find.text('第2话'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入 1 条'), findsOneWidget);
+    expect(find.text('全选'), findsOneWidget);
+
+    // 全选 → 回到两条
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入 2 条'), findsOneWidget);
+
+    // 取消全选 → 0 条，确认钮不可点
+    await tester.tap(find.text('取消全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入 0 条'), findsOneWidget);
+
+    await tester.tap(find.text('全选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入 2 条'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('已加入 2 条'), findsOneWidget);
+    final after = store.byId(c.id)!;
+    expect(after.groups.first.entries.map((e) => e.tid), <String>['2', '3']);
+    // 检查成功完成后才写 lastCheckedAt
+    expect(after.lastCheckedAt, greaterThan(0));
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('内页头：类型小片与「上次检查」只在有值时出现', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.addEntry(collectionId: c.id, tid: '11', title: '第1话');
+
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+    expect(find.textContaining('上次检查'), findsNothing);
+    expect(find.text('漫画'), findsNothing);
+
+    store.setKind(c.id, '漫画');
+    store.markChecked(c.id);
+    await tester.pumpAndSettle();
+    expect(find.text('漫画'), findsOneWidget);
+    expect(find.textContaining('上次检查：'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('检查失败：给错误提示，不写 lastCheckedAt、不加条目', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    final checker = _CountingChecker(
+      result: const CollectionUpdateResult(rulesRun: 1, rulesFailed: 1, errorCode: 'WAF'),
+    );
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('论坛正在安全验证，稍后再试'), findsOneWidget);
+    expect(find.text('已是最新'), findsNothing, reason: '失败不能报「已是最新」');
+    expect(store.byId(c.id)!.lastCheckedAt, 0);
+    expect(store.byId(c.id)!.entryCount, 0);
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+}
+
+/// 检查更新的假实现：记调用次数，可挂一个闸门让「检查中」停在那里。
+class _CountingChecker implements CollectionUpdateChecker {
+  _CountingChecker({this.result = const CollectionUpdateResult(), this.gate});
+
+  final CollectionUpdateResult result;
+  final Completer<CollectionUpdateResult>? gate;
+  int calls = 0;
+
+  @override
+  Future<CollectionUpdateResult> check(
+    Collection collection, {
+    void Function(int done, int total)? onProgress,
+  }) {
+    calls++;
+    onProgress?.call(1, collection.updateRules.length);
+    final pending = gate;
+    if (pending != null) return pending.future;
+    return Future<CollectionUpdateResult>.value(result);
+  }
 }

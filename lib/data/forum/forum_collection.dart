@@ -89,6 +89,77 @@ class CollectionGroup {
       );
 }
 
+/// 一条更新规则：拿一个关键词搜一次，把不在合集里的帖子找出来。
+///
+/// 规则本身**就是开关**——没有独立的启用字段。合集里没有规则，就没有更新能力
+/// （菜单里的「检查更新」灰显）。这样不会出现「开关开着但规则是空」的矛盾状态。
+///
+/// 不做「更新计划」（周更 / 日更 / 多久检查一次）：什么时候更新是作者与站点的事，
+/// 客户端只负责「你说要找，我就去搜一次」。
+@immutable
+class UpdateRule {
+  const UpdateRule({
+    required this.keyword,
+    this.exclude = const <String>[],
+    this.authorName = '',
+    this.chaptersOnly = true,
+    this.targetGroupId,
+  });
+
+  /// 搜索词。空串的规则不可用，读盘时直接丢掉。
+  final String keyword;
+
+  /// 标题包含任一条即丢弃。主线 / 番外共用书名时，主线那条靠它挡番外。
+  final List<String> exclude;
+
+  /// 按**名字**比对搜索结果的作者，不做模糊匹配。空 = 不按作者过滤。
+  final String authorName;
+
+  /// 要求标题能解析出话数；解析不出就跳过。
+  final bool chaptersOnly;
+
+  /// 落进哪个组。null / 指向不存在的组 → 第一个组。
+  final String? targetGroupId;
+
+  UpdateRule copyWith({
+    String? keyword,
+    List<String>? exclude,
+    String? authorName,
+    bool? chaptersOnly,
+    String? targetGroupId,
+  }) =>
+      UpdateRule(
+        keyword: keyword ?? this.keyword,
+        exclude: exclude ?? this.exclude,
+        authorName: authorName ?? this.authorName,
+        chaptersOnly: chaptersOnly ?? this.chaptersOnly,
+        targetGroupId: targetGroupId ?? this.targetGroupId,
+      );
+
+  Map<String, Object?> toLocalJson() => <String, Object?>{
+        'keyword': keyword,
+        'exclude': exclude,
+        'author': authorName,
+        'chaptersOnly': chaptersOnly,
+        'targetGroupId': targetGroupId,
+      };
+
+  factory UpdateRule.fromLocalJson(Map<String, Object?> json) => UpdateRule(
+        keyword: ((json['keyword'] as String?) ?? '').trim(),
+        exclude: <String>[
+          for (final w in (json['exclude'] as List<Object?>?) ?? const [])
+            if (w is String && w.trim().isNotEmpty) w.trim(),
+        ],
+        authorName: ((json['author'] as String?) ?? '').trim(),
+        // 缺字段按「要求话数」：分享 / 资源类的合集本来就要显式写成 false。
+        chaptersOnly: (json['chaptersOnly'] as bool?) ?? true,
+        targetGroupId: switch (json['targetGroupId']) {
+          final String s when s.trim().isNotEmpty => s.trim(),
+          _ => null,
+        },
+      );
+}
+
 @immutable
 class Collection {
   const Collection({
@@ -102,6 +173,9 @@ class Collection {
     this.createdAt = 0,
     this.updatedAt = 0,
     this.collapsedGroupIds = const <String>{},
+    this.updateRules = const <UpdateRule>[],
+    this.lastCheckedAt = 0,
+    this.kind = '',
   });
 
   /// 本地生成的身份，**不进导出文件**（导出物是内容不是身份）。
@@ -123,6 +197,18 @@ class Collection {
 
   /// 折叠的组（本地状态，不导出）。按合集持久化。
   final Set<String> collapsedGroupIds;
+
+  /// 更新规则。空 = 没有更新能力（「检查更新」灰显）。
+  /// 规则随导出走：它是这个合集的更新能力本身，不导出就只剩一个死列表。
+  final List<UpdateRule> updateRules;
+
+  /// 上次检查更新的时间戳（0 = 从未）。本机状态，**不导出**。
+  /// 只用于界面显示，不参与「哪条是新的」判定。
+  final int lastCheckedAt;
+
+  /// 合集类型，自由文本（`小说` / `漫画` / `分享` …，空 = 未声明）。
+  /// 叫 `kind` 不叫 tag：站内已有另一套「标签」，同名必然混淆。
+  final String kind;
 
   /// 合集内全局顺序（跨组），序号即数组顺序。两位数字。
   List<CollectionEntry> get flatEntries =>
@@ -161,6 +247,9 @@ class Collection {
     String? credit,
     int? updatedAt,
     Set<String>? collapsedGroupIds,
+    List<UpdateRule>? updateRules,
+    int? lastCheckedAt,
+    String? kind,
   }) =>
       Collection(
         id: id,
@@ -173,6 +262,9 @@ class Collection {
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         collapsedGroupIds: collapsedGroupIds ?? this.collapsedGroupIds,
+        updateRules: updateRules ?? this.updateRules,
+        lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
+        kind: kind ?? this.kind,
       );
 
   Map<String, Object?> toLocalJson() => <String, Object?>{
@@ -186,6 +278,9 @@ class Collection {
         'updatedAt': updatedAt,
         'collapsed': collapsedGroupIds.toList(),
         'groups': groups.map((g) => g.toLocalJson()).toList(),
+        'kind': kind,
+        'updateRules': updateRules.map((r) => r.toLocalJson()).toList(),
+        'lastCheckedAt': lastCheckedAt,
       };
 
   factory Collection.fromLocalJson(Map<String, Object?> json) => Collection(
@@ -206,7 +301,22 @@ class Collection {
             if (item is Map<String, Object?>)
               CollectionGroup.fromLocalJson(item),
         ],
+        kind: (json['kind'] as String?) ?? '',
+        updateRules: _rulesOf(json['updateRules']),
+        lastCheckedAt: (json['lastCheckedAt'] as num?)?.toInt() ?? 0,
       );
+}
+
+/// 读规则数组：缺字段 / 类型不对 → 空数组；没有关键词的规则不保留（搜不了）。
+List<UpdateRule> _rulesOf(Object? raw) {
+  final out = <UpdateRule>[];
+  for (final item in (raw as List<Object?>?) ?? const []) {
+    if (item is! Map<String, Object?>) continue;
+    final rule = UpdateRule.fromLocalJson(item);
+    if (rule.keyword.isEmpty) continue;
+    out.add(rule);
+  }
+  return out;
 }
 
 List<CollectionEntry> _entriesOf(Object? raw) => <CollectionEntry>[
@@ -274,7 +384,7 @@ abstract class CollectionOrderStrategy {
   Collection apply(Collection collection);
 }
 
-/// 序列化。v1 / v2 双读，只写 v2；[Collection] 的 `ext` 字段保留给 v3。
+/// 序列化。v1 / v2 / v3 三读，只写 v3；[Collection] 的 `ext` 字段保留但留空。
 abstract class CollectionCodec {
   /// 编码成导出物。不含进度、不含 uid、不含缓存图、不含 `id`。
   Map<String, Object?> encode(Collection collection);
@@ -295,11 +405,17 @@ class ManualCollectionOrder implements CollectionOrderStrategy {
 
 /// 本期唯一的 codec 实现。
 ///
-/// 写端只写 [kSchemaV2]；读端双读——v1 没有 `groups`，条目平铺在顶层
-/// `entries`，合并成单个无名组。`schema` 缺失或未知按 v1 兜底。
+/// 写端只写 [kSchemaV3]；读端三读——v1 没有 `groups`，条目平铺在顶层
+/// `entries`，合并成单个无名组；v2 有 `groups` 但没有规则；v3 才带
+/// `updateRules` 与 `kind`。`schema` 缺失或未知按 v1 兜底。
+///
+/// v3 的规则里**存组名不存组 id**：id 是本机生成的，一导出就失效。
 class YamiboCollectionCodec implements CollectionCodec {
   const YamiboCollectionCodec();
 
+  static const String kSchemaV3 = 'yamibo.collection/3';
+
+  /// 只读兼容，写端不再产出。
   static const String kSchemaV2 = 'yamibo.collection/2';
 
   /// 一次性提示「按旧格式读了」。导入 sheet 读一次就消费掉。
@@ -309,8 +425,9 @@ class YamiboCollectionCodec implements CollectionCodec {
   Map<String, Object?> encode(Collection collection) {
     final flat = collection.flatEntries;
     return <String, Object?>{
-      'schema': kSchemaV2,
+      'schema': kSchemaV3,
       'name': collection.name,
+      'kind': collection.kind,
       'intro': collection.intro,
       'coverTid': collection.coverTid.isNotEmpty
           ? collection.coverTid
@@ -326,6 +443,17 @@ class YamiboCollectionCodec implements CollectionCodec {
             ],
           },
       ],
+      // 空也显式写：这样「字段缺失」就只有「旧格式」一个含义。
+      'updateRules': <Object?>[
+        for (final r in collection.updateRules)
+          <String, Object?>{
+            'keyword': r.keyword,
+            'exclude': r.exclude,
+            'author': r.authorName,
+            'chaptersOnly': r.chaptersOnly,
+            'targetGroup': _groupNameOf(collection, r.targetGroupId),
+          },
+      ],
       'ext': <String, Object?>{},
     };
   }
@@ -333,6 +461,8 @@ class YamiboCollectionCodec implements CollectionCodec {
   @override
   Collection decode(Map<String, Object?> json) {
     final name = (json['name'] as String?)?.trim() ?? '';
+    final schema = json['schema'] as String?;
+    final isV3 = schema == kSchemaV3;
     final groups = json['groups'];
     final now = DateTime.now().millisecondsSinceEpoch;
     final source = json['source'];
@@ -342,7 +472,6 @@ class YamiboCollectionCodec implements CollectionCodec {
 
     final parsed = <CollectionGroup>[];
     if (groups is List<Object?> && groups.isNotEmpty) {
-      legacyDecoded = false;
       var i = 0;
       for (final item in groups) {
         if (item is! Map<String, Object?>) continue;
@@ -356,7 +485,6 @@ class YamiboCollectionCodec implements CollectionCodec {
       if (entries.isEmpty) {
         throw const FormatException('没有可导入的条目');
       }
-      legacyDecoded = (json['schema'] as String?) != kSchemaV2;
       parsed.add(CollectionGroup(id: 'g1', entries: entries));
     }
 
@@ -364,8 +492,9 @@ class YamiboCollectionCodec implements CollectionCodec {
       throw const FormatException('没有可导入的条目');
     }
 
+    // 规则与类型只有 v3 有；v1 / v2 一律空——不猜、不生成。
     final coverTid = (json['coverTid'] as String?) ?? '';
-    return Collection(
+    final collection = Collection(
       id: '',
       name: name,
       intro: (json['intro'] as String?) ?? '',
@@ -375,8 +504,55 @@ class YamiboCollectionCodec implements CollectionCodec {
       credit: credit,
       createdAt: now,
       updatedAt: now,
+      kind: isV3 ? ((json['kind'] as String?) ?? '').trim() : '',
+      updateRules:
+          isV3 ? _importRulesOf(json['updateRules'], parsed) : const <UpdateRule>[],
     );
+    // 「格式比较旧」的提示按 v3 判：v2 导进来规则是空的，用户会以为是丢数据了，
+    // 所以也要告诉他这是旧格式而不是丢。
+    legacyDecoded = !isV3;
+    return collection;
   }
+}
+
+/// 导出时把组 id 换回组名。组已删 → 空串（导入方落到第一个组）。
+String _groupNameOf(Collection collection, String? groupId) {
+  if (groupId == null) return '';
+  for (final g in collection.groups) {
+    if (g.id == groupId) return g.name;
+  }
+  return '';
+}
+
+/// 导入时把组名换回组 id：`""` → 第一个组；同名取第一个；找不到同名组 → null。
+List<UpdateRule> _importRulesOf(Object? raw, List<CollectionGroup> groups) {
+  final out = <UpdateRule>[];
+  for (final item in (raw as List<Object?>?) ?? const []) {
+    if (item is! Map<String, Object?>) continue;
+    final keyword = ((item['keyword'] as String?) ?? '').trim();
+    if (keyword.isEmpty) continue;
+    out.add(UpdateRule(
+      keyword: keyword,
+      exclude: <String>[
+        for (final w in (item['exclude'] as List<Object?>?) ?? const [])
+          if (w is String && w.trim().isNotEmpty) w.trim(),
+      ],
+      authorName: ((item['author'] as String?) ?? '').trim(),
+      chaptersOnly: (item['chaptersOnly'] as bool?) ?? true,
+      targetGroupId: _groupIdOf(groups, (item['targetGroup'] as String?) ?? ''),
+    ));
+  }
+  return out;
+}
+
+String? _groupIdOf(List<CollectionGroup> groups, String name) {
+  if (groups.isEmpty) return null;
+  final target = name.trim();
+  if (target.isEmpty) return groups.first.id;
+  for (final g in groups) {
+    if (g.name.trim() == target) return g.id;
+  }
+  return null;
 }
 
 /// 本期唯一真做的解析器：三种 URL / tid 形态收敛成纯 tid。
@@ -434,6 +610,74 @@ class EmptyCollectionDeltaChecker implements CollectionDeltaChecker {
   @override
   Future<List<CollectionDelta>> check(Collection collection) async =>
       const <CollectionDelta>[];
+}
+
+/* ------------------------------ 更新规则（纯函数） ------------------------------ */
+
+/// 话数。认 `第110话` / `第 9 话` / `第九话` / `第十一回` / 繁体 `話`；
+/// **不**认 `第2季` / `SEASON4` / `第110`（没有量词）——宁可漏，
+/// 不可把番外 / 资讯帖当章节。
+final RegExp ymChapterNumberPattern = RegExp(
+  r'第\s*(?:\d{1,4}|[零〇一二三四五六七八九十百千]+)\s*[话話章回集]',
+);
+
+bool ymHasChapterNumber(String title) => ymChapterNumberPattern.hasMatch(title);
+
+/// 预填用的关键词：合集名的书名部分。
+///
+/// 顺序：合集名 → 第一条条目的标题 → null（界面提示自己填，不硬造关键词）。
+/// 规则本身**不由它建立**：这只是输入框里的初始文字，用户点「保存」才有规则。
+String? defaultUpdateKeywordFor(Collection collection) {
+  final fromName = _stripTitleNoise(collection.name);
+  if (fromName.isNotEmpty) return fromName;
+  for (final entry in collection.flatEntries) {
+    final fromEntry = _stripTitleNoise(entry.title);
+    if (fromEntry.isNotEmpty) return fromEntry;
+  }
+  return null;
+}
+
+/// 按合集类型推默认规则：`分享` / `资源` 没有话数，不要求章节闸。
+UpdateRule? defaultUpdateRuleFor(Collection collection) {
+  final keyword = defaultUpdateKeywordFor(collection);
+  if (keyword == null) return null;
+  final kind = collection.kind.trim();
+  return UpdateRule(
+    keyword: keyword,
+    chaptersOnly: kind != '分享' && kind != '资源',
+  );
+}
+
+/// 去掉标题里的装饰与「第 N 话 / 更新至… / 完结」这类尾缀。
+String _stripTitleNoise(String raw) {
+  var text = raw;
+  // 【个人汉化】／［作者］／[汉化]／（连载）这类前缀后缀
+  text = text.replaceAll(RegExp(r'[【\[［(（][^】\]］)）]*[】\]］)）]'), ' ');
+  text = text.replaceAll(RegExp(r'(?:更新至|更新到|连载至)\s*\S*$'), ' ');
+  text = text.replaceAll(ymChapterNumberPattern, ' ');
+  text = text.replaceAll(RegExp(r'(?:已?完结|已?完)\s*$'), ' ');
+  return text
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'^[\s\-_·、,，:：/|]+|[\s\-_·、,，:：/|]+$'), '')
+      .trim();
+}
+
+/* ------------------------------ 时间口径 ------------------------------ */
+
+/// 相对时间：今天出时刻（[labelToday] 时前面加「今天」）、昨天出「昨天」、
+/// 更早出「M/D」。合集行的最近更新与内页的「上次检查」共用这一份，
+/// 别在别处再写一套。
+String ymRecentTimeText(int ms, {bool labelToday = false}) {
+  if (ms <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  String dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+  final clock = '${dt.hour.toString().padLeft(2, '0')}:'
+      '${dt.minute.toString().padLeft(2, '0')}';
+  if (dayKey(dt) == dayKey(now)) return labelToday ? '今天 $clock' : clock;
+  final yesterday = now.subtract(const Duration(days: 1));
+  if (dayKey(dt) == dayKey(yesterday)) return '昨天';
+  return '${dt.month}/${dt.day}';
 }
 
 /* ------------------------------ 存储 ------------------------------ */
@@ -573,14 +817,18 @@ class ForumCollectionStore extends ChangeNotifier {
 
   /* ------------------------------- 写入口 ------------------------------- */
 
-  void _replace(String id, Collection Function(Collection old) f) {
+  void _replace(
+    String id,
+    Collection Function(Collection old) f, {
+    bool touch = true,
+  }) {
     final index = _collections.indexWhere((c) => c.id == id);
     if (index < 0) return;
     final next = f(_collections[index]);
-    _collections[index] = next.copyWith(
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    _sort();
+    _collections[index] = touch
+        ? next.copyWith(updatedAt: DateTime.now().millisecondsSinceEpoch)
+        : next;
+    if (touch) _sort();
     notifyListeners();
     _scheduleSave();
   }
@@ -622,28 +870,49 @@ class ForumCollectionStore extends ChangeNotifier {
   }
 
   /// 导入：永远新建副本，绝不覆盖。同名由调用方先判重并确认。
+  ///
+  /// 组 id 全部重编，所以规则里的 [UpdateRule.targetGroupId] 要跟着映射，
+  /// 否则导入后规则会指向一个不存在的组。进度类状态（`lastCheckedAt`）不带走，
+  /// 导入别人的合集从「从未检查」开始。
   Collection importCollection(Collection source, {bool asCopy = true}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final name = asCopy && hasName(source.name)
         ? copyNameFor(source.name)
         : source.name;
+    final idMap = <String, String>{};
+    final groups = <CollectionGroup>[];
+    for (final g in source.groups) {
+      final newId = _newId('g');
+      idMap[g.id] = newId;
+      groups.add(CollectionGroup(
+        id: newId,
+        name: g.name,
+        entries: List<CollectionEntry>.from(g.entries),
+      ));
+    }
     final restored = Collection(
       id: _newId('c'),
       name: name,
       intro: source.intro,
       coverTid: source.coverTid,
-      groups: <CollectionGroup>[
-        for (final g in source.groups)
-          CollectionGroup(
-            id: _newId('g'),
-            name: g.name,
-            entries: List<CollectionEntry>.from(g.entries),
-          ),
-      ],
+      groups: groups,
       origin: CollectionOrigin.imported,
       credit: source.credit,
       createdAt: now,
       updatedAt: now,
+      kind: source.kind,
+      updateRules: <UpdateRule>[
+        for (final r in source.updateRules)
+          UpdateRule(
+            keyword: r.keyword,
+            exclude: r.exclude,
+            authorName: r.authorName,
+            chaptersOnly: r.chaptersOnly,
+            // 规则指向的组在这个合集里找不到 → null（落到第一个组）
+            targetGroupId:
+                r.targetGroupId == null ? null : idMap[r.targetGroupId],
+          ),
+      ],
     );
     _collections.add(restored);
     _sort();
@@ -660,6 +929,27 @@ class ForumCollectionStore extends ChangeNotifier {
 
   void setCredit(String id, String credit) =>
       _replace(id, (c) => c.copyWith(credit: credit.trim()));
+
+  /// 整组换掉更新规则。空数组 = 关掉更新能力（`检查更新` 随之灰显）。
+  void setUpdateRules(String collectionId, List<UpdateRule> rules) =>
+      _replace(collectionId, (c) => c.copyWith(
+            updateRules: <UpdateRule>[
+              for (final r in rules)
+                if (r.keyword.trim().isNotEmpty) r,
+            ],
+          ));
+
+  void setKind(String collectionId, String kind) =>
+      _replace(collectionId, (c) => c.copyWith(kind: kind.trim()));
+
+  /// 记一次「检查成功完成」。
+  ///
+  /// 不碰 `updatedAt`：检查是读站点的行为，不该让合集在书架上跳到最前面。
+  void markChecked(String collectionId) => _replace(
+        collectionId,
+        (c) => c.copyWith(lastCheckedAt: DateTime.now().millisecondsSinceEpoch),
+        touch: false,
+      );
 
   /// 删除合集。只删结构与本机封面，追帖 / 历史进度一律不动。
   bool deleteCollection(String id) {

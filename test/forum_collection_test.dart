@@ -144,6 +144,132 @@ void main() {
     });
   });
 
+  group('更新规则与类型（本地）', () {
+    test('updateRules / lastCheckedAt / kind 落盘往返', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g = store.addGroup(c.id, '正篇')!;
+      store.setKind(c.id, '漫画');
+      store.setUpdateRules(c.id, <UpdateRule>[
+        UpdateRule(
+          keyword: '甲',
+          exclude: const <String>['番外'],
+          chaptersOnly: true,
+          targetGroupId: g,
+        ),
+      ]);
+      store.markChecked(c.id);
+      await ForumCollectionStore.saveNow();
+
+      ForumCollectionStore.resetForTest(file: saveFile);
+      await ForumCollectionStore.load();
+      final back = ForumCollectionStore.instance.byId(c.id)!;
+      expect(back.kind, '漫画');
+      expect(back.updateRules.single.keyword, '甲');
+      expect(back.updateRules.single.exclude, <String>['番外']);
+      expect(back.updateRules.single.targetGroupId, g);
+      expect(back.lastCheckedAt, greaterThan(0));
+    });
+
+    test('缺字段按空：老档里没有这些键 → 空规则 / 0 / 空类型', () {
+      final c = Collection.fromLocalJson(<String, Object?>{
+        'id': 'c1',
+        'name': '甲',
+        'groups': <Object?>[
+          <String, Object?>{'id': 'g1', 'name': '', 'entries': <Object?>[]},
+        ],
+      });
+      expect(c.updateRules, isEmpty);
+      expect(c.lastCheckedAt, 0);
+      expect(c.kind, '');
+    });
+
+    test('新建合集没有规则；删掉唯一规则后 lastCheckedAt 不连带清', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      expect(c.updateRules, isEmpty, reason: '规则即开关：新建就是没有更新能力');
+
+      store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+      store.markChecked(c.id);
+      final checkedAt = store.byId(c.id)!.lastCheckedAt;
+      expect(checkedAt, greaterThan(0));
+
+      store.setUpdateRules(c.id, const <UpdateRule>[]);
+      expect(store.byId(c.id)!.updateRules, isEmpty);
+      expect(store.byId(c.id)!.lastCheckedAt, checkedAt);
+    });
+
+    test('检查更新不碰「最近更新」：合集不会因此跳到书架最前', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+      final afterRule = store.byId(c.id)!.updatedAt;
+
+      store.markChecked(c.id);
+      expect(store.byId(c.id)!.updatedAt, afterRule);
+      expect(store.byId(c.id)!.lastCheckedAt, greaterThan(0));
+    });
+
+    test('空白关键词的规则不落库、不读出', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.setUpdateRules(c.id, <UpdateRule>[
+        const UpdateRule(keyword: '  '),
+        const UpdateRule(keyword: '甲'),
+      ]);
+      expect(store.byId(c.id)!.updateRules.length, 1);
+
+      final decoded = Collection.fromLocalJson(<String, Object?>{
+        'id': 'c1',
+        'updateRules': <Object?>[
+          <String, Object?>{'keyword': ''},
+          <String, Object?>{'keyword': '乙'},
+        ],
+      });
+      expect(decoded.updateRules.single.keyword, '乙');
+    });
+
+    test('导入：规则跟过来，目标组 id 重映射到新组的 id', () {
+      final store = ForumCollectionStore.instance;
+      final decoded = const YamiboCollectionCodec().decode(<String, Object?>{
+        'schema': 'yamibo.collection/3',
+        'name': '甲',
+        'groups': <Object?>[
+          <String, Object?>{
+            'name': '正篇',
+            'entries': <Object?>[
+              <String, Object?>{'tid': '1', 'title': 'a'},
+            ],
+          },
+          <String, Object?>{
+            'name': '番外',
+            'entries': <Object?>[
+              <String, Object?>{'tid': '2', 'title': 'b'},
+            ],
+          },
+        ],
+        'updateRules': <Object?>[
+          <String, Object?>{
+            'keyword': '甲',
+            'exclude': <Object?>['番外'],
+            'author': '',
+            'chaptersOnly': true,
+            'targetGroup': '番外',
+          },
+        ],
+      });
+      final imported = store.importCollection(decoded);
+      final fanwai = imported.groups.firstWhere((g) => g.name == '番外');
+      expect(imported.updateRules.single.targetGroupId, fanwai.id);
+      expect(
+        imported.updateRules.single.targetGroupId,
+        isNot(decoded.updateRules.single.targetGroupId),
+        reason: '组 id 是导入时重编的，规则必须跟着映射',
+      );
+      expect(imported.lastCheckedAt, 0, reason: '导入别人的合集从「从未检查」开始');
+    });
+  });
+
   group('副本命名与判重', () {
     test('剥掉（导入）/（导入 2）后缀后再比名字', () {
       expect(
@@ -248,7 +374,7 @@ void main() {
   group('codec', () {
     const codec = YamiboCollectionCodec();
 
-    test('v2 导出：schema / source / groups / ext 齐全，不含 id 与进度', () {
+    test('v3 导出：schema / kind / source / groups / ext 齐全，不含 id 与进度', () {
       final c = Collection(
         id: 'c1',
         name: '若能成为你',
@@ -266,10 +392,14 @@ void main() {
         credit: '整理者',
       );
       final json = codec.encode(c);
-      expect(json['schema'], 'yamibo.collection/2');
+      expect(json['schema'], 'yamibo.collection/3');
       expect(json['coverTid'], '579451');
       expect(json.containsKey('id'), isFalse);
       expect(json['ext'], isEmpty);
+      expect(json['kind'], '');
+      expect(json['updateRules'], isEmpty);
+      expect(json.containsKey('lastCheckedAt'), isFalse);
+      expect(json.containsKey('updateEnabled'), isFalse);
       expect((json['source'] as Map<String, Object?>)['credit'], '整理者');
       final groups = json['groups'] as List<Object?>;
       expect(groups.length, 2);
@@ -294,7 +424,7 @@ void main() {
       expect(YamiboCollectionCodec.legacyDecoded, isTrue);
     });
 
-    test('v2 往返：编码后再解码，名字 / 组 / 条目不变', () {
+    test('v3 往返：编码后再解码，名字 / 组 / 条目不变，且不算旧格式', () {
       final c = Collection(
         id: 'c1',
         name: '甲',
