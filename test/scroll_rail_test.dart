@@ -99,18 +99,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('条不吃系统栏留白：条拿到的 MediaQuery 上下已清零，内容那份不变', (tester) async {
-    // CupertinoScrollbar 会按 MediaQuery.paddingOf 把上下再让一次；本工程的列表
-    // 已经在顶栏 / 底栏里面，再让就会「列表在顶部、条却从状态栏下面开始」
-    // （2026-11-30 真机反馈）。这里钉的就是那份单独的 MediaQuery。
-    final scroll = ScrollController();
-    addTearDown(scroll.dispose);
-    const sysPad = EdgeInsets.only(top: 30, bottom: 20);
+  /* ------------------ 端部避让：贴哪边就让哪边（2026-12-01） ------------------ */
 
+  /// 顶栏 / 底栏在页面里就是两块占位；列表贴不贴屏幕边，靠矩形自己算。
+  Future<void> pumpPage(WidgetTester tester, Widget page) async {
+    const sysPad = EdgeInsets.only(top: 30, bottom: 20);
     final colors = ymPalette(YmThemeId.yamibo, Brightness.light);
     await tester.pumpWidget(
       MediaQuery(
-        data: const MediaQueryData(padding: sysPad),
+        // size 要给：避让判的是「列表底边 vs 屏幕高」。
+        data: MediaQueryData(
+          padding: sysPad,
+          size: tester.view.physicalSize / tester.view.devicePixelRatio,
+        ),
         child: MaterialApp(
           theme: buildYmTheme(colors, Brightness.light),
           scrollBehavior: const YmScrollBehavior(),
@@ -120,23 +121,88 @@ void main() {
             onThemeChanged: (_) {},
             child: child ?? const SizedBox.shrink(),
           ),
-          home: Scaffold(body: ListView(controller: scroll, children: rows(40))),
+          home: Scaffold(body: page),
         ),
       ),
     );
+    // 量矩形在首帧之后：多推一帧让 setState 落地。
+    await tester.pump();
+    await tester.pump();
+  }
 
+  EdgeInsets barPadding(WidgetTester tester) {
     final bar = find.byType(CupertinoScrollbar);
     expect(bar, findsOneWidget);
-    final barQuery = tester.widget<MediaQuery>(
+    final query = tester.widget<MediaQuery>(
       find.ancestor(of: bar, matching: find.byType(MediaQuery)).first,
     );
-    expect(barQuery.data.padding.top, 0, reason: '条不该再让状态栏');
-    expect(barQuery.data.padding.bottom, 0, reason: '条不该再让导航栏');
+    return query.data.padding;
+  }
+
+  testWidgets('上下都有栏：两端都不避让', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await pumpPage(
+      tester,
+      Column(
+        children: [
+          const SizedBox(height: 60),
+          Expanded(child: ListView(controller: scroll, children: rows(40))),
+          const SizedBox(height: 56),
+        ],
+      ),
+    );
+
+    final pad = barPadding(tester);
+    expect(pad.top, 0);
+    expect(pad.bottom, 0);
+  });
+
+  testWidgets('只有顶栏：只让下方', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await pumpPage(
+      tester,
+      Column(
+        children: [
+          const SizedBox(height: 60),
+          Expanded(child: ListView(controller: scroll, children: rows(40))),
+        ],
+      ),
+    );
+
+    final pad = barPadding(tester);
+    expect(pad.top, 0, reason: '顶上有栏，列表没贴顶');
+    expect(pad.bottom, 28, reason: '底下没栏，列表贴到底，端部要让开圆角');
+  });
+
+  testWidgets('全幅（无顶无底，如阅读器）：上下都让', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await pumpPage(tester, ListView(controller: scroll, children: rows(40)));
+
+    final pad = barPadding(tester);
+    expect(pad.top, 28);
+    expect(pad.bottom, 28);
+  });
+
+  testWidgets('避让只作用于条：内容那份安全区原样保留', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await pumpPage(
+      tester,
+      Column(
+        children: [
+          const SizedBox(height: 60),
+          Expanded(child: ListView(controller: scroll, children: rows(40))),
+        ],
+      ),
+    );
 
     final contentQuery = tester.widget<MediaQuery>(
       find.ancestor(of: find.byType(ListView), matching: find.byType(MediaQuery)).first,
     );
-    expect(contentQuery.data.padding, sysPad, reason: '内容那份安全区原样保留');
+    expect(contentQuery.data.padding, const EdgeInsets.only(top: 30, bottom: 20));
   });
 
   testWidgets('弹层内竖向列表：全局 behavior 对 overlay 路由同样生效', (tester) async {
