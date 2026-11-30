@@ -7,6 +7,23 @@ library;
 
 import 'dart:convert';
 
+import 'forum_collection.dart';
+
+/// 从帖子 HTML 提取并解码分享的合集。认不出 / 解不开返回 null。
+///
+/// 提取与解码两步都失败成 null：调用方只需要知道「这帖能不能导入」。
+Collection? collectionFromThreadHtml(String threadHtml) {
+  final jsonText = extractCollectionJson(threadHtml);
+  if (jsonText == null) return null;
+  try {
+    final json = jsonDecode(jsonText);
+    if (json is! Map<String, Object?>) return null;
+    return const YamiboCollectionCodec().decode(json);
+  } on FormatException {
+    return null;
+  }
+}
+
 /// 从帖子第 1 页 HTML 里提取合集 JSON 文本。认不出返回 null。
 ///
 /// 步骤：取页面第一个首楼正文 → 去掉引用块与编辑标记 → 剥标签、还原实体 →

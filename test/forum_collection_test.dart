@@ -766,6 +766,42 @@ void main() {
     });
   });
 
+  group('条目右位文案', () {
+    test('普通帖子用楼层：读到 N 楼 / 读到第 N 页；其余四态不变', () {
+      final store = ForumCollectionStore.instance;
+      final tracks = ForumTrackStore.instance;
+      final c = store.createCollection(name: '甲');
+      for (var i = 1; i <= 6; i++) {
+        store.addEntry(collectionId: c.id, tid: '$i');
+      }
+      tracks.recordRead(tid: '1', pid: 'p1', floor: 12, page: 3);
+      tracks.recordRead(tid: '2', pid: 'p2', floor: 0, page: 3);
+      tracks.recordReaderProgress(
+        tid: '3',
+        tocPid: 't3',
+        tocIndex: 0,
+        tocTitle: '第三章',
+        percent: 0.5,
+      );
+      tracks.recordReaderProgress(
+        tid: '4',
+        tocPid: 't4',
+        tocIndex: 0,
+        tocTitle: '第四章',
+        percent: 1,
+      );
+      store.replaceInvalid(c.id, <String>{'5'});
+
+      final summary = CollectionSummary.of(store.byId(c.id)!);
+      expect(summary.stateText('1'), '读到 12 楼');
+      expect(summary.stateText('2'), '读到第 3 页');
+      expect(summary.stateText('3'), '读到 50%');
+      expect(summary.stateText('4'), '已看完');
+      expect(summary.stateText('5'), '失效');
+      expect(summary.stateText('6'), '未读');
+    });
+  });
+
   group('批量提交', () {
     test('applyEdit 一次写回组顺序 / 组名 / 条目顺序 / 条目名', () {
       final store = ForumCollectionStore.instance;

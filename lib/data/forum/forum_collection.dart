@@ -1412,7 +1412,8 @@ class CollectionSummary {
   CollectionEntryState stateOf(String tid) =>
       states[tid] ?? CollectionEntryState.unread;
 
-  /// 条目右位文案：`已看完` / `读到 nn%` / `未读` / `失效`。
+  /// 条目右位文案：`已看完` / `读到 nn%` / `读到 N 楼` / `读到第 N 页` /
+  /// `未读` / `失效`。
   String stateText(String tid) {
     switch (stateOf(tid)) {
       case CollectionEntryState.invalid:
@@ -1424,8 +1425,15 @@ class CollectionSummary {
         final percent = (_percentOf(record) * 100).floor();
         return '读到 ${percent.clamp(1, 99)}%';
       case CollectionEntryState.read:
-        // 只有楼层进度、拿不到百分比：不编数字，也不写「未读」。
-        return '已读';
+        // 普通帖子的进度用楼层表达（数据在 recordRead 里，不是新存的东西）。
+        final record = ForumTrackStore.instance.recordOf(tid);
+        if (record != null && record.lastFloor > 0) {
+          return '读到 ${record.lastFloor} 楼';
+        }
+        if (record != null && record.lastPage > 0) {
+          return '读到第 ${record.lastPage} 页';
+        }
+        return '已读'; // 防御兜底：read 态必有楼层进度，正常走不到
       case CollectionEntryState.unread:
         return '未读';
     }

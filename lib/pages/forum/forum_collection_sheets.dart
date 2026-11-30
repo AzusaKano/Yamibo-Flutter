@@ -914,7 +914,13 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
     );
     return;
   }
-  await _importDecodedCollection(context, decoded);
+  // JSON 导入忠实落分享者的整理结果，不探活；tid 列表建的条目没有标题，
+  // 仍要抓取补标题（补数据，不是验有效）。
+  await importDecodedCollection(
+    context,
+    decoded,
+    probe: !input.trim().startsWith('{'),
+  );
 }
 
 /// 从帖子导入：抓帖子首楼里的合集 JSON，导入后把该帖登记为更新源。
@@ -992,18 +998,7 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
   }
   if (!context.mounted) return;
 
-  final jsonText = extractCollectionJson(html);
-  Collection? decoded;
-  if (jsonText != null) {
-    try {
-      final json = jsonDecode(jsonText);
-      if (json is Map<String, Object?>) {
-        decoded = const YamiboCollectionCodec().decode(json);
-      }
-    } on FormatException {
-      decoded = null;
-    }
-  }
+  final decoded = collectionFromThreadHtml(html);
   if (decoded == null) {
     await showYmAlert(
       context,
@@ -1012,15 +1007,20 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
     );
     return;
   }
-  await _importDecodedCollection(context, decoded, sourceTid: ref.tid);
+  await importDecodedCollection(context, decoded, sourceTid: ref.tid);
 }
 
-/// 导入的公共尾巴：判重确认 → 建副本 → 探活补标题 → 完成提示。
-/// [sourceTid] 非空时导入成功后登记为更新源（从帖子导入）。
-Future<void> _importDecodedCollection(
+/// 导入的公共尾巴（书架弹层与帖子页菜单共用）：判重确认 → 建副本 →
+/// [probe] 时探活补标题 → 完成提示。
+///
+/// JSON 导入（文件 / 粘贴 / 帖子）不探活：导入忠实传递分享者的整理结果，
+/// 失效判定留给点进条目时的既有机制。只有「粘贴 tid 列表」这条没标题的路
+/// 还要抓一次帖子，顺便补标题与失效标记。
+Future<void> importDecodedCollection(
   BuildContext context,
   Collection decoded, {
   String sourceTid = '',
+  bool probe = false,
 }) async {
   // 判重：同名才问。
   final duplicate =
@@ -1040,24 +1040,29 @@ Future<void> _importDecodedCollection(
   if (sourceTid.isNotEmpty) {
     ForumCollectionStore.instance.setUpdateSource(imported.id, sourceTid);
   }
-  final tids = imported.flatEntries.map((e) => e.tid).toList();
-  if (!context.mounted) return;
-  if (tids.isNotEmpty) showYmToast(context, '正在核对 ${tids.length} 条…');
 
-  // 一次探测同时拿「失效」与「标题」，不为同一批 tid 再打一遍。
-  final results = await probeCollectionAll(tids);
-  final invalid = <String>{
-    for (final e in results.entries)
-      if (e.value.status == CollectionProbeStatus.invalid) e.key,
-  };
-  ForumCollectionStore.instance.replaceInvalid(imported.id, invalid);
-  for (final entry in imported.flatEntries) {
-    if (entry.title.trim().isNotEmpty) continue;
-    final result = results[entry.tid];
-    if (result != null && result.status == CollectionProbeStatus.valid) {
-      if (result.title.isNotEmpty) {
-        ForumCollectionStore.instance
-            .renameEntry(imported.id, entry.tid, result.title);
+  var invalidCount = 0;
+  if (probe) {
+    final tids = imported.flatEntries.map((e) => e.tid).toList();
+    if (!context.mounted) return;
+    if (tids.isNotEmpty) showYmToast(context, '正在核对 ${tids.length} 条…');
+
+    // 一次探测同时拿「失效」与「标题」，不为同一批 tid 再打一遍。
+    final results = await probeCollectionAll(tids);
+    final invalid = <String>{
+      for (final e in results.entries)
+        if (e.value.status == CollectionProbeStatus.invalid) e.key,
+    };
+    invalidCount = invalid.length;
+    ForumCollectionStore.instance.replaceInvalid(imported.id, invalid);
+    for (final entry in imported.flatEntries) {
+      if (entry.title.trim().isNotEmpty) continue;
+      final result = results[entry.tid];
+      if (result != null && result.status == CollectionProbeStatus.valid) {
+        if (result.title.isNotEmpty) {
+          ForumCollectionStore.instance
+              .renameEntry(imported.id, entry.tid, result.title);
+        }
       }
     }
   }
@@ -1067,7 +1072,8 @@ Future<void> _importDecodedCollection(
   await showYmAlert(
     context,
     title: '导入完成',
-    content: '新增 1 个合集 · 共 ${imported.entryCount} 条 · ${invalid.length} 个失效'
+    content: '新增 1 个合集 · 共 ${imported.entryCount} 条'
+        '${probe ? ' · $invalidCount 个失效' : ''}'
         '${kind.isEmpty ? '' : '\n类型：$kind'}'
         '${YamiboCollectionCodec.legacyDecoded ? '\n\n这份文件的格式比较旧，已按旧版结构导入。' : ''}',
   );

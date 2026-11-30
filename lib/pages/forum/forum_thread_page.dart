@@ -7,7 +7,10 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 import '../../data/collection_prefs.dart';
 import '../../data/forum/forum_api.dart';
 import '../../data/forum/forum_auth.dart';
+import '../../data/forum/forum_collection.dart' show Collection;
 import '../../data/forum/forum_http.dart' show kForumBase;
+import '../../data/forum/forum_collection_source.dart'
+    show collectionFromThreadHtml;
 import '../../data/forum/forum_models.dart'
     show ForumPost, ForumThreadSummary, ForumTocEntry;
 // 数据模型与本页 widget 同名，取页结果在此别名引用。
@@ -34,7 +37,8 @@ import '../../design/widgets/menu.dart'
         showYmMenu;
 import 'forum_image_viewer.dart' show openForumImageViewer;
 import 'forum_check_sheet.dart' show showForumCheckSheet;
-import 'forum_collection_sheets.dart' show showCollectionPickSheet;
+import 'forum_collection_sheets.dart'
+    show importDecodedCollection, showCollectionPickSheet;
 import 'forum_offline_sheet.dart' show showForumOfflineSheet;
 import 'forum_reader_page.dart' show ForumReaderPage;
 import '../../design/widgets/lists.dart';
@@ -193,6 +197,10 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
   /// 首楼目录：`null` = 本次页面会话还没拿到（例如从第 5 页恢复进来的）。
   /// 只在内存里活，不持久化；已知且不足 3 条时阅读入口收起。
   List<ForumTocEntry>? _toc;
+
+  /// 第 1 页首楼里认出的分享合集（「导入合集」用）。
+  /// 页面加载 / 缓存回出第 1 页时算一次；没到过第 1 页或认不出就是 null。
+  Collection? _firstPageSource;
 
   /// 阅读入口懒拉目录的进行中标记（防连点叠请求）。
   bool _tocLoading = false;
@@ -397,6 +405,9 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
         page: next,
         forceRefresh: forceRefresh,
         updateCache: updateCache,
+        onHtml: next == 1
+            ? (html) => _firstPageSource = collectionFromThreadHtml(html)
+            : null,
       );
       if (!mounted) return;
       final isFirst = !_firstLoaded;
@@ -1044,6 +1055,11 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
       top = pos.dy + box.size.height + 4;
       right = screen.width - pos.dx - box.size.width;
     }
+    // 分享帖检测：只在第 1 页、加载时认出了合集才有这一行。
+    // 第 2 页及以后不探测、也不为它发请求（JSON 约定在首楼）。
+    final importable = YmCollectionPrefs.instance.enabled && _currentPage == 1
+        ? _firstPageSource
+        : null;
     await showYmMenu(
       context,
       placement: YmMenuPlacement(
@@ -1064,6 +1080,18 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
                   title: _title,
                 ),
               ),
+              // 分享帖就地导入：入口随内容出现，不常驻。
+              if (importable != null)
+                YmMenuItemData(
+                  label: importable.name.trim().isEmpty
+                      ? '导入合集'
+                      : '导入合集「${importable.name.trim()}」',
+                  onTap: () => importDecodedCollection(
+                    context,
+                    importable,
+                    sourceTid: widget.tid,
+                  ),
+                ),
             ],
             separatorAfter: true,
           ),

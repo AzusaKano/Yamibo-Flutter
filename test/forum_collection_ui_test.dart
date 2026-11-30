@@ -23,6 +23,7 @@ import 'package:yamibo_flutter/pages/forum/forum_collection_info_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_update_rules_page.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_sheets.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_page.dart';
+import 'package:yamibo_flutter/pages/forum/forum_thread_page.dart';
 import 'package:yamibo_flutter/pages/routes.dart' show ymPush;
 import 'package:yamibo_flutter/pages/shelf_page.dart';
 
@@ -179,7 +180,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('只读过楼层的条目显示「已读」，不写「未读」', (tester) async {
+  testWidgets('只读过楼层的条目显示「读到 N 楼」，不写「未读」', (tester) async {
     final store = ForumCollectionStore.instance;
     final tracks = ForumTrackStore.instance;
     final c = store.createCollection(name: '甲');
@@ -188,7 +189,8 @@ void main() {
     tracks.recordRead(tid: '21', pid: 'p9', floor: 128, page: 7, totalPages: 12);
 
     await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
-    expect(find.text('已读'), findsOneWidget);
+    expect(find.text('读到 128 楼'), findsOneWidget);
+    expect(find.text('已读'), findsNothing);
     expect(find.text('未读'), findsNothing);
     await drain(tester);
   });
@@ -845,7 +847,9 @@ void main() {
 
   testWidgets('从帖子导入：写入合集并登记更新源，弹层有告知句', (tester) async {
     final sourceHtml = _postHtmlFixture();
+    var hits = 0;
     ForumHttp.debugHandler = (url) async {
+      hits++;
       if (url.contains('tid=532897')) {
         return ForumRawResponse(status: 200, body: sourceHtml);
       }
@@ -883,10 +887,98 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('导入完成'), findsOneWidget);
+    expect(hits, 1, reason: 'JSON 导入是纯本地动作，不探活');
+    expect(find.textContaining('个失效'), findsNothing);
+    expect(find.textContaining('正在核对'), findsNothing);
     final store = ForumCollectionStore.instance;
     expect(store.collections.length, 1);
     expect(store.collections.single.updateSourceTid, '532897');
     expect(store.collections.single.name, '分享的合集');
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('粘贴 JSON 导入：零请求，结果只写条数', (tester) async {
+    var hits = 0;
+    ForumHttp.debugHandler = (url) async {
+      hits++;
+      return ForumRawResponse(status: 200, body: '');
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('打开导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开导入'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, _collectionJsonText());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(find.textContaining('共 1 条'), findsOneWidget);
+    expect(hits, 0, reason: 'JSON 导入不发任何请求');
+    expect(find.textContaining('个失效'), findsNothing);
+    expect(find.textContaining('正在核对'), findsNothing);
+    expect(ForumCollectionStore.instance.collections.single.updateSourceTid, isEmpty,
+        reason: '文件 / 粘贴导入不登记更新源');
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('粘贴 tid 列表：仍抓取补标题（探活路径回归）', (tester) async {
+    var hits = 0;
+    ForumHttp.debugHandler = (url) async {
+      hits++;
+      final tid = RegExp(r'tid=(\d+)').firstMatch(url)?.group(1) ?? '';
+      return ForumRawResponse(status: 200, body: _plainThreadHtml(tid));
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('打开导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开导入'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '123');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(hits, 1, reason: 'tid 列表没有标题，仍要抓一次补标题');
+    expect(find.textContaining('正在核对 1 条'), findsOneWidget);
+    final entry = ForumCollectionStore.instance.collections.single.flatEntries.single;
+    expect(entry.title, '帖子 123');
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
     await drain(tester);
@@ -925,6 +1017,88 @@ void main() {
     expect(find.text('这个帖子里没有找到合集数据。'), findsOneWidget);
     expect(ForumCollectionStore.instance.collections, isEmpty);
     await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('帖子页菜单：首楼有分享 JSON 时出现「导入合集」，点按导入并登记源',
+      (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    var hits = 0;
+    ForumHttp.debugHandler = (url) async {
+      hits++;
+      return ForumRawResponse(status: 200, body: _threadWithShareHtml());
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(tester, const ForumThreadPage(tid: '532897'));
+    expect(hits, 1, reason: '页面正常加载一次，检测不额外发请求');
+
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入合集「分享的合集」'), findsOneWidget);
+
+    await tester.tap(find.text('导入合集「分享的合集」'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(hits, 1, reason: '导入是纯本地动作，不再探活');
+
+    final c = ForumCollectionStore.instance.collections.single;
+    expect(c.name, '分享的合集');
+    expect(c.updateSourceTid, '532897', reason: '以当前帖为更新源');
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('帖子页菜单：首楼没有分享 JSON 时不出现导入项', (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    var hits = 0;
+    ForumHttp.debugHandler = (url) async {
+      hits++;
+      return ForumRawResponse(status: 200, body: _plainThreadHtml('557609'));
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(tester, const ForumThreadPage(tid: '557609'));
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('导入合集'), findsNothing);
+    expect(hits, 1);
+    await tester.tapAt(const Offset(10, 700));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('帖子页第 2 页：不展示导入项，也不为探测发请求', (tester) async {
+    YmCollectionPrefs.instance.setEnabled(true);
+    var hits = 0;
+    ForumHttp.debugHandler = (url) async {
+      hits++;
+      return ForumRawResponse(status: 200, body: _threadWithShareHtml());
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(
+      tester,
+      const ForumThreadPage(tid: '532897', initialPage: 2),
+    );
+    expect(hits, 1, reason: '只拉了第 2 页');
+
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('导入合集'), findsNothing);
+    expect(hits, 1, reason: '第 2 页不探测首楼');
+    await tester.tapAt(const Offset(10, 700));
     await tester.pumpAndSettle();
     await drain(tester);
   });
@@ -1107,26 +1281,44 @@ class _CountingChecker implements CollectionUpdateChecker {  _CountingChecker({t
   }
 }
 
-/// 一份真实的 v3 导出文本，按帖子纯文本的转义规则包进首楼容器。
-String _postHtmlFixture() {
-  final json = <String, Object?>{
-    'schema': 'yamibo.collection/3',
-    'name': '分享的合集',
-    'groups': <Object?>[
+/// 一份 v3 导出文本（分享帖里的合集数据）。
+String _collectionJsonText() => const JsonEncoder.withIndent('  ').convert(
       <String, Object?>{
-        'name': '正篇',
-        'entries': <Object?>[
-          <String, Object?>{'tid': '1', 'title': '第1话'},
+        'schema': 'yamibo.collection/3',
+        'name': '分享的合集',
+        'groups': <Object?>[
+          <String, Object?>{
+            'name': '正篇',
+            'entries': <Object?>[
+              <String, Object?>{'tid': '1', 'title': '第1话'},
+            ],
+          },
         ],
       },
-    ],
-  };
-  final text = const JsonEncoder.withIndent('  ').convert(json);
-  final escaped = text
-      .replaceAll('&', '&amp;')
-      .replaceAll('"', '&quot;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('\n', '<br>');
-  return '<div class="message">$escaped</div>';
-}
+    );
+
+/// 按帖子纯文本的转义规则（htmlspecialchars + 换行变 <br>）包一遍。
+String _escapedPostText(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('\n', '<br>');
+
+/// 首楼只有 message 容器的分享帖（从帖子导入弹层用）。
+String _postHtmlFixture() =>
+    '<div class="message">${_escapedPostText(_collectionJsonText())}</div>';
+
+/// 能当帖子页正常解析的最小 HTML（标题 + 一楼）。
+String _plainThreadHtml(String tid, {String title = '帖子 123'}) =>
+    '<div class="view_tit">$title</div>'
+    '<div class="plc cl" id="pid${tid}100">'
+    '<div class="message">正文</div>'
+    '</div>';
+
+/// 首楼带分享 JSON 的帖子页。
+String _threadWithShareHtml({String tid = '532897'}) =>
+    '<div class="view_tit">分享帖</div>'
+    '<div class="plc cl" id="pid${tid}100">'
+    '<div class="message">${_escapedPostText(_collectionJsonText())}</div>'
+    '</div>';

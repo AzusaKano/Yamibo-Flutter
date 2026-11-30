@@ -89,13 +89,15 @@ Future<ForumThreadPage> fetchForumThread(
   int page = 1,
   bool forceRefresh = false,
   bool updateCache = false,
+  void Function(String html)? onHtml,
 }) async {
   if (!forceRefresh) {
-    final cached = await readCachedForumThread(tid, page: page);
+    final cached = await readCachedForumThread(tid, page: page, onHtml: onHtml);
     if (cached != null) return cached;
   }
   try {
     final html = await fetchForumThreadHtml(tid, page: page);
+    onHtml?.call(html);
     final data = parseThreadPage(html, tid: tid, page: page);
     _throwIfSiteMessage(html, nothingRecognized: data.posts.isEmpty);
     if (updateCache && data.posts.isNotEmpty) {
@@ -104,7 +106,7 @@ Future<ForumThreadPage> fetchForumThread(
     return data;
   } catch (e) {
     if (forceRefresh) rethrow;
-    final cached = await readCachedForumThread(tid, page: page);
+    final cached = await readCachedForumThread(tid, page: page, onHtml: onHtml);
     if (cached != null) return cached;
     rethrow;
   }
@@ -311,6 +313,7 @@ Future<String> fetchForumThreadHtml(String tid, {int page = 1}) async {
 Future<ForumThreadPage?> readCachedForumThread(
   String tid, {
   required int page,
+  void Function(String html)? onHtml,
 }) async {
   final cache = YmCache.instance;
   if (!cache.dirReady || !cache.indexLoaded) return null;
@@ -321,6 +324,7 @@ Future<ForumThreadPage?> readCachedForumThread(
     final data = parseThreadPage(html, tid: tid, page: page);
     // 副本解析不出楼层 = 存坏了 / 存的是消息页：当没有，别给一张空帖
     if (data.posts.isEmpty) return null;
+    onHtml?.call(html);
     return data.copyWith(fromCache: true);
   } catch (_) {
     return null;
