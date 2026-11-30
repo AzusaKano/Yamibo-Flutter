@@ -603,8 +603,7 @@ void main() {
       expect(keepGroup.apply('第7话', 2), '第卷7-3话');
     });
 
-    test('非法正则不合法；模板与匹配都空才不可用', () {
-      expect(const CollectionRenameRule(pattern: '(').patternValid, isFalse);
+    test('非法正则不合法；模板与匹配都空才不可用', () {      expect(const CollectionRenameRule(pattern: '(').patternValid, isFalse);
       expect(const CollectionRenameRule(pattern: '(').isUsable, isFalse);
       // 有匹配段、替换为空 = 删除匹配段，这是可用规则
       expect(const CollectionRenameRule(pattern: 'x').isUsable, isTrue);
@@ -614,6 +613,44 @@ void main() {
     test('预览取第一条算', () {
       const rule = CollectionRenameRule(pattern: r'\d+', replacement: '{n}');
       expect(rule.preview('第7话'), '第7话 → 第1话');
+    });
+
+    test('递减编号：号码范围不变，列表第一条拿最大号', () {
+      const rule = CollectionRenameRule(
+        replacement: '第{n}话',
+        descending: true,
+      );
+      expect(rule.apply('a', 0, total: 3), '第3话');
+      expect(rule.apply('b', 1, total: 3), '第2话');
+      expect(rule.apply('c', 2, total: 3), '第1话');
+      // 不知道总数时按升序（与旧行为一致）
+      expect(rule.apply('a', 0), '第1话');
+    });
+
+    test('递减也遵守补零与数字位置', () {
+      const padded = CollectionRenameRule(
+        replacement: '第{n}话',
+        padWidth: 2,
+        descending: true,
+      );
+      expect(padded.apply('x', 0, total: 3), '第03话');
+
+      const tail = CollectionRenameRule(
+        replacement: '卷',
+        descending: true,
+      );
+      expect(tail.apply('x', 0, total: 3), '卷3');
+    });
+
+    test('预览带方向：递减时第一条显示最大号', () {
+      const rule = CollectionRenameRule(
+        replacement: '第{n}话',
+        descending: true,
+      );
+      expect(
+        ymRenamePreviewLine('第1话', rule, total: 3),
+        '第1话 → 第3话',
+      );
     });
   });
 

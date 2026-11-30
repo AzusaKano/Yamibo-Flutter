@@ -18,6 +18,7 @@ class CollectionRenameRule {
     this.startNumber = 1,
     this.numberBefore = false,
     this.padWidth = 0,
+    this.descending = false,
   });
 
   /// 正则表达式，空串 = 不做匹配、走「整名」两种用法。
@@ -34,6 +35,10 @@ class CollectionRenameRule {
   /// 序号最小位数（补零）。0 = 跟 [startNumber] 的位数走。
   /// 界面把「开始数字」框里键入的字符数传进来，所以写 `01` 就得到 01、02。
   final int padWidth;
+
+  /// 反向编号：列表第一条拿最大号，往下递减。
+  /// 号码范围不变（仍是 start .. start+count-1），只换方向。
+  final bool descending;
 
   /// 正则是否合法。空串也算合法。
   bool get patternValid {
@@ -62,10 +67,18 @@ class CollectionRenameRule {
 
   /// 把 [name] 按规则改成第 [index] 条（0 起）的新名字。
   ///
+  /// [total] 是这一批的总条数，反向编号时用来算「本条该拿哪一号」；
+  /// 不给就按升序（与旧行为一致）。
   /// 正则不合法或模板为空时原样返回，调用方先用 [isUsable] 判断。
-  String apply(String name, int index) {
+  String apply(String name, int index, {int? total}) {
     if (!isUsable) return name;
-    final n = numberText(index);
+    final slot =
+        descending && total != null ? total - 1 - index : index;
+    return _applyAt(name, slot);
+  }
+
+  String _applyAt(String name, int slot) {
+    final n = numberText(slot);
     if (pattern.isEmpty) {
       if (replacement.contains('{n}')) {
         return replacement.replaceAll('{n}', n);
@@ -93,9 +106,9 @@ class CollectionRenameRule {
   }
 
   /// 预览：`第1话 → 第01话`，取第一条算。规则不可用时返回空串。
-  String preview(String sample) {
+  String preview(String sample, {int? total}) {
     if (!isUsable) return '';
-    return '$sample → ${apply(sample, 0)}';
+    return '$sample → ${apply(sample, 0, total: total)}';
   }
 }
 
@@ -163,10 +176,15 @@ const List<CollectionRenamePreset> kCollectionRenamePresets = <CollectionRenameP
 /// 预览：只算第一条，`原名 → 新名`。规则不可用时返回空串。
 ///
 /// 只给一条是因为要看得清「覆盖后长什么样」，名字本身可能很长。
-String ymRenamePreviewLine(String sample, CollectionRenameRule rule) {
+/// [total] 给反向编号用（第一条拿最大号）。
+String ymRenamePreviewLine(
+  String sample,
+  CollectionRenameRule rule, {
+  int? total,
+}) {
   if (!rule.isUsable) return '';
   String shown(String text) => text.isEmpty ? '（空）' : text;
-  return '${shown(sample)} → ${shown(rule.apply(sample, 0))}';
+  return '${shown(sample)} → ${shown(rule.apply(sample, 0, total: total))}';
 }
 
 /// 名字里的首个整数：`第12话` → 12，`第12话-2` → 12，`番外` → null。

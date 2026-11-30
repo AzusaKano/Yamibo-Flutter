@@ -252,7 +252,8 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
       for (final g in _groups) {
         for (final e in g.entries) {
           if (!e.selected) continue;
-          e.title.text = rule.apply(_effectiveName(e), index);
+          e.title.text =
+              rule.apply(_effectiveName(e), index, total: samples.length);
           index++;
         }
       }

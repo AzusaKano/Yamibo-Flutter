@@ -392,6 +392,47 @@ void main() {
     await tester.tap(find.text('纯编号'));
     await tester.pumpAndSettle();
     expect(find.text('第7话 → 1'), findsOneWidget);
+
+    // 转递减：号码范围不变，第一条拿 4（共 4 条）
+    await tester.tap(find.text('递减'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 4'), findsOneWidget);
+    await tester.tap(find.text('递增'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 1'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('批量改名：递减把最大号给列表第一条', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '1', title: '第1话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '2', title: '第2话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '3', title: '第3话', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    await tester.tap(find.bySemanticsLabel('全选分组「未分组」'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('批量改名'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('第N话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('递减'));
+    await tester.pumpAndSettle();
+    expect(find.text('第1话 → 第3话'), findsOneWidget);
+
+    await tester.tap(find.text('应用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+      store.byId(c.id)!.flatEntries.map((e) => e.title),
+      <String>['第3话', '第2话', '第1话'],
+    );
     await drain(tester);
   });
 

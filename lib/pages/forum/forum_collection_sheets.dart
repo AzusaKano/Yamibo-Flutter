@@ -83,6 +83,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
   final replacement = TextEditingController();
   final start = TextEditingController(text: '1');
   var numberBefore = false;
+  var descending = false;
 
   CollectionRenameRule ruleOf() => CollectionRenameRule(
         pattern: pattern.text.trim(),
@@ -91,6 +92,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
         numberBefore: numberBefore,
         // 补零宽度取「开始数字」框里键入的字符数：写 01 就得到 01、02。
         padWidth: start.text.replaceAll(RegExp(r'[^0-9]'), '').length,
+        descending: descending,
       );
 
   return showYmSheet<CollectionRenameRule>(
@@ -100,7 +102,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
         final rule = ruleOf();
         final preview = samples.isEmpty
             ? ''
-            : ymRenamePreviewLine(samples.first, rule);
+            : ymRenamePreviewLine(samples.first, rule, total: count);
         return _SheetBody(
           children: [
             // 底部有「取消 / 应用」，头部不再挂关闭钮（重复出口）。
@@ -167,6 +169,31 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
                 controller: start,
                 hint: '1',
                 onChanged: (_) => setState(() {}),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                children: [
+                  Text(
+                    '编号方向',
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      color: YmScope.of(ctx).colors.text2,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  for (final down in <bool>[false, true]) ...[
+                    YmChip(
+                      style: YmChipStyle.line,
+                      pressKind: YmPressKind.solid,
+                      label: down ? '递减' : '递增',
+                      active: descending == down,
+                      onTap: () => setState(() => descending = down),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
               ),
             ),
             Padding(
