@@ -9,6 +9,7 @@ import '../../design/widgets/glyph.dart';
 import '../../design/widgets/selection.dart'
     show YmSelectAction, YmSelectActionKind, YmTopBarAction;
 import '../../design/widgets/sheet.dart';
+import '../../design/widgets/toast.dart';
 import '../../design/widgets/top_bar.dart';
 import 'forum_collection_sheets.dart'
     show showCollectionTargetGroupSheet, YmSheetInput, ymUpdateGroupLabel;
@@ -38,9 +39,15 @@ class _ForumCollectionUpdateRulesPageState
     extends State<ForumCollectionUpdateRulesPage> {
   late final List<_RuleDraft> _drafts;
 
+  /// 更新源输入（tid 或帖子链接）。空 = 没有源；保存时清空 = 退订。
+  late final TextEditingController _source;
+
   /// 打开这一页时的规则快照。预填的关键词算在快照里 ——
   /// 用户不动任何东西就返回，不该被问「放弃修改」。
   late final List<UpdateRule> _initial;
+
+  /// 打开时的更新源 tid（已收敛成 tid）。与 [_source] 的解析结果比较判脏。
+  late final String _initialSource;
 
   Collection? get _collection =>
       ForumCollectionStore.instance.byId(widget.collectionId);
@@ -53,8 +60,11 @@ class _ForumCollectionUpdateRulesPageState
     _drafts = <_RuleDraft>[
       for (final rule in existing) _RuleDraft.of(rule),
     ];
-    if (_drafts.isEmpty) {
-      // 没规则时先摆一张空卡：关键词预填书名，用户点「保存」才算建立规则。
+    _initialSource = c?.updateSourceTid.trim() ?? '';
+    _source = TextEditingController(text: _initialSource);
+    if (_drafts.isEmpty && _initialSource.isEmpty) {
+      // 没源也没规则时先摆一张空卡：关键词预填书名，用户点「保存」才算建立规则。
+      // 有更新源时不摆：规则区照实显示，空就是空。
       _drafts.add(_RuleDraft.empty(
         keyword: defaultUpdateKeywordFor(c ?? const Collection(id: '')) ?? '',
         chaptersOnly: _defaultChaptersOnly,
@@ -71,6 +81,7 @@ class _ForumCollectionUpdateRulesPageState
 
   @override
   void dispose() {
+    _source.dispose();
     for (final draft in _drafts) {
       draft.dispose();
     }
@@ -84,7 +95,14 @@ class _ForumCollectionUpdateRulesPageState
         for (final draft in _drafts) ?draft.toRule(),
       ];
 
-  bool get _dirty {
+  /// 输入框里的更新源收敛成 tid：空 = 退订；认不出 = null（保存时提示）。
+  String? get _resolvedSource {
+    final raw = _source.text.trim();
+    if (raw.isEmpty) return '';
+    return const YamiboTidResolver().resolve(raw)?.tid;
+  }
+
+  bool get _rulesDirty {
     final next = _rules;
     if (next.length != _initial.length) return true;
     for (var i = 0; i < next.length; i++) {
@@ -92,6 +110,10 @@ class _ForumCollectionUpdateRulesPageState
     }
     return false;
   }
+
+  bool get _sourceDirty => _resolvedSource != _initialSource;
+
+  bool get _dirty => _rulesDirty || _sourceDirty;
 
   static bool _sameRule(UpdateRule a, UpdateRule b) =>
       a.keyword == b.keyword &&
@@ -125,8 +147,22 @@ class _ForumCollectionUpdateRulesPageState
   void _save() {
     final c = _collection;
     if (c == null) return;
+    final tid = _resolvedSource;
+    if (tid == null) {
+      showYmToast(context, '认不出帖子链接或 tid');
+      return;
+    }
     if (_canSave) {
-      ForumCollectionStore.instance.setUpdateRules(c.id, _rules);
+      if (_sourceDirty) {
+        ForumCollectionStore.instance.setUpdateSource(c.id, tid);
+      }
+      // 没有改动、只是「预填卡直接保存」时也要落规则；纯改源不连带碰规则，
+      // 免得把合集的 updatedAt 顶到书架最前。
+      final prefillSave =
+          c.updateRules.isEmpty && _rules.isNotEmpty && _initialSource.isEmpty;
+      if (_rulesDirty || prefillSave) {
+        ForumCollectionStore.instance.setUpdateRules(c.id, _rules);
+      }
     }
     Navigator.of(context).pop();
   }
@@ -135,7 +171,7 @@ class _ForumCollectionUpdateRulesPageState
     final ok = await showYmConfirm(
       context,
       title: '放弃修改',
-      content: '这一页的更新规则都不会保存。',
+      content: '这一页的更新源与规则都不会保存。',
       confirmText: '放弃',
       danger: true,
     );
@@ -183,7 +219,39 @@ class _ForumCollectionUpdateRulesPageState
                       color: c.text2,
                     ),
                   ),
-                  if (_drafts.isEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(top: 14),
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    decoration: BoxDecoration(
+                      color: c.card,
+                      borderRadius: BorderRadius.circular(YmRadius.box),
+                    ),
+                    child: YmField(
+                      label: '更新源',
+                      margin: EdgeInsets.zero,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          YmSheetInput(
+                            controller: _source,
+                            hint: '帖子链接或 tid',
+                            autofocus: false,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '检查更新时会先看这个帖子有没有新内容。',
+                            style: TextStyle(
+                              fontSize: YmFont.small12,
+                              height: 1.5,
+                              color: c.text3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_drafts.isEmpty && _source.text.trim().isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
                       child: Text(

@@ -177,6 +177,8 @@ class Collection {
     this.lastCheckedAt = 0,
     this.kind = '',
     this.newEntryAtFront = false,
+    this.updateSourceTid = '',
+    this.sourceFingerprint = '',
   });
 
   /// 本地生成的身份，**不进导出文件**（导出物是内容不是身份）。
@@ -214,6 +216,18 @@ class Collection {
   /// 新条目加到分组最前还是末尾（合集级设置，更新与手动添加共用）。
   /// 随导出走：它是合集的摆放口径，不是本机状态。
   final bool newEntryAtFront;
+
+  /// 更新源帖子的 tid（空 = 没有更新源）。
+  ///
+  /// 是**关系不是内容**：只记「我从谁那里拿更新」，不存那份分享的副本。
+  /// 本机状态，**不导出**——每个人自己的源，分发出去会变成歧义。
+  final String updateSourceTid;
+
+  /// 已消化的来源 JSON 指纹（空 = 从未消化）。
+  ///
+  /// 指纹对象是提取出的 JSON 文本，不是整页 HTML：回复数与时间戳天天变，
+  /// 拿整页做指纹会永远「有更新」。本机状态，**不导出**。
+  final String sourceFingerprint;
 
   /// 合集内全局顺序（跨组），序号即数组顺序。两位数字。
   List<CollectionEntry> get flatEntries =>
@@ -256,6 +270,8 @@ class Collection {
     int? lastCheckedAt,
     String? kind,
     bool? newEntryAtFront,
+    String? updateSourceTid,
+    String? sourceFingerprint,
   }) =>
       Collection(
         id: id,
@@ -272,6 +288,8 @@ class Collection {
         lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
         kind: kind ?? this.kind,
         newEntryAtFront: newEntryAtFront ?? this.newEntryAtFront,
+        updateSourceTid: updateSourceTid ?? this.updateSourceTid,
+        sourceFingerprint: sourceFingerprint ?? this.sourceFingerprint,
       );
 
   Map<String, Object?> toLocalJson() => <String, Object?>{
@@ -289,6 +307,8 @@ class Collection {
         'updateRules': updateRules.map((r) => r.toLocalJson()).toList(),
         'lastCheckedAt': lastCheckedAt,
         'newEntryAtFront': newEntryAtFront,
+        'updateSourceTid': updateSourceTid,
+        'sourceFingerprint': sourceFingerprint,
       };
 
   factory Collection.fromLocalJson(Map<String, Object?> json) => Collection(
@@ -313,6 +333,8 @@ class Collection {
         updateRules: _rulesOf(json['updateRules']),
         lastCheckedAt: (json['lastCheckedAt'] as num?)?.toInt() ?? 0,
         newEntryAtFront: (json['newEntryAtFront'] as bool?) ?? false,
+        updateSourceTid: (json['updateSourceTid'] as String?) ?? '',
+        sourceFingerprint: (json['sourceFingerprint'] as String?) ?? '',
       );
 }
 
@@ -558,7 +580,10 @@ List<UpdateRule> _importRulesOf(Object? raw, List<CollectionGroup> groups) {
   return out;
 }
 
-String? _groupIdOf(List<CollectionGroup> groups, String name) {
+/// 按组名找本地组 id：`""` → 第一个组；同名取第一个；找不到 → null。
+///
+/// 规则导入与更新源的候选落组共用（导出只带组名，id 一导出就失效）。
+String? ymGroupIdOfName(List<CollectionGroup> groups, String name) {
   if (groups.isEmpty) return null;
   final target = name.trim();
   if (target.isEmpty) return groups.first.id;
@@ -567,6 +592,9 @@ String? _groupIdOf(List<CollectionGroup> groups, String name) {
   }
   return null;
 }
+
+String? _groupIdOf(List<CollectionGroup> groups, String name) =>
+    ymGroupIdOfName(groups, name);
 
 /// 本期唯一真做的解析器：三种 URL / tid 形态收敛成纯 tid。
 ///
@@ -979,6 +1007,25 @@ class ForumCollectionStore extends ChangeNotifier {
   void markChecked(String collectionId) => _replace(
         collectionId,
         (c) => c.copyWith(lastCheckedAt: DateTime.now().millisecondsSinceEpoch),
+        touch: false,
+      );
+
+  /// 登记 / 退订更新源。空串 = 退订。
+  ///
+  /// 不碰 `updatedAt`：这是「从哪拿更新」的关系，不是合集内容的变化，
+  /// 不该让合集在书架上跳到最前面。
+  void setUpdateSource(String collectionId, String tid) => _replace(
+        collectionId,
+        (c) => c.copyWith(updateSourceTid: tid.trim()),
+        touch: false,
+      );
+
+  /// 记下来源 JSON 已经消化到哪一版（空串 = 从未消化）。
+  /// 同样不碰 `updatedAt`。
+  void advanceSourceFingerprint(String collectionId, String fingerprint) =>
+      _replace(
+        collectionId,
+        (c) => c.copyWith(sourceFingerprint: fingerprint),
         touch: false,
       );
 

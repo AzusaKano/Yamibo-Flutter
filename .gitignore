@@ -27,6 +27,7 @@
 !/test/forum_body_scale_test.dart
 !/test/forum_collection_test.dart
 !/test/forum_collection_codec_test.dart
+!/test/forum_collection_source_test.dart
 !/test/forum_collection_update_test.dart
 !/test/forum_collection_ui_test.dart
 !/test/forum_color_test.dart

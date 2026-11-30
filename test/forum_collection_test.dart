@@ -729,6 +729,43 @@ void main() {
     });
   });
 
+  group('更新源', () {
+    test('源与指纹本地往返；导出内容里不出现', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.setUpdateSource(c.id, '532897');
+      store.advanceSourceFingerprint(c.id, 'abc123');
+      await ForumCollectionStore.saveNow();
+
+      ForumCollectionStore.resetForTest(file: saveFile);
+      await ForumCollectionStore.load();
+      final loaded = ForumCollectionStore.instance.byId(c.id)!;
+      expect(loaded.updateSourceTid, '532897');
+      expect(loaded.sourceFingerprint, 'abc123');
+
+      final exported = const YamiboCollectionCodec().encode(loaded);
+      expect(exported.containsKey('updateSourceTid'), isFalse);
+      expect(exported.containsKey('sourceFingerprint'), isFalse);
+    });
+
+    test('清空源 = 退订', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.setUpdateSource(c.id, '532897');
+      store.setUpdateSource(c.id, '');
+      expect(store.byId(c.id)!.updateSourceTid, isEmpty);
+    });
+
+    test('登记源与指纹前移都不改 updatedAt（不让合集跳位）', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final before = store.byId(c.id)!.updatedAt;
+      store.setUpdateSource(c.id, '532897');
+      store.advanceSourceFingerprint(c.id, 'abc123');
+      expect(store.byId(c.id)!.updatedAt, before);
+    });
+  });
+
   group('批量提交', () {
     test('applyEdit 一次写回组顺序 / 组名 / 条目顺序 / 条目名', () {
       final store = ForumCollectionStore.instance;

@@ -123,12 +123,15 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                 ForumCollectionEditPage(collectionId: collection.id),
               ),
             ),
-            // 两行常驻、顺序固定：没有规则时只灰掉「检查更新」，不藏入口。
+            // 两行常驻、顺序固定：没有规则也没有更新源时只灰掉「检查更新」，不藏入口。
             // 检查期间也灰着：挡住重复触发，并说明为什么点不动。
             YmMenuItemData(
               label: '检查更新',
-              enabled: collection.updateRules.isNotEmpty && !_checking,
-              description: collection.updateRules.isEmpty
+              enabled: (collection.updateRules.isNotEmpty ||
+                      collection.updateSourceTid.isNotEmpty) &&
+                  !_checking,
+              description: (collection.updateRules.isEmpty &&
+                      collection.updateSourceTid.isEmpty)
                   ? '先设置更新规则'
                   : (_checking ? '正在检查…' : null),
               onTap: () => _checkUpdate(collection),
@@ -204,7 +207,8 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     setState(() {
       _checking = true;
       _checkingDone = 0;
-      _checkingTotal = collection.updateRules.length;
+      _checkingTotal = collection.updateRules.length +
+          (collection.updateSourceTid.isNotEmpty ? 1 : 0);
     });
 
     final result = await _checker.check(
@@ -228,6 +232,18 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     }
 
     ForumCollectionStore.instance.markChecked(collection.id);
+
+    final sourceFp = result.sourceFingerprint;
+    final sourceTids = <String>[
+      for (final c in result.candidates)
+        if (c.fromSource) c.tid,
+    ];
+    // 来源路没有新条目 = 这次看到的版本已经全部消化，直接前移指纹。
+    if (sourceFp != null && sourceTids.isEmpty) {
+      ForumCollectionStore.instance
+          .advanceSourceFingerprint(collection.id, sourceFp);
+    }
+
     if (result.candidates.isEmpty) {
       showYmToast(context, '已是最新');
       return;
@@ -237,6 +253,16 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
         await showCollectionUpdateSheet(context, collection, result);
     if (picked == null || picked.isEmpty || !mounted) return;
     final added = applyUpdateCandidates(collection.id, picked);
+    // 来源候选全部已在合集里（加入的 + 本来就在的）才前移；拒绝过的下次还会出现，
+    // 与搜索规则一致——拒绝不是永久删除。
+    if (sourceFp != null && sourceTids.isNotEmpty) {
+      final after = ForumCollectionStore.instance.byId(collection.id);
+      if (after != null &&
+          sourceTids.every((tid) => after.entryOf(tid) != null)) {
+        ForumCollectionStore.instance
+            .advanceSourceFingerprint(collection.id, sourceFp);
+      }
+    }
     showYmToast(context, added == 0 ? '已在合集中' : '已加入 $added 条');
   }
 
@@ -249,6 +275,8 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
       case 'SEARCH_FORM':
       case 'SEARCH_LOCATION':
         return '搜索暂时不可用，稍后再试';
+      case 'SOURCE_MISSING':
+        return '更新源帖子里的合集数据不见了，可去规则页检查更新源';
       default:
         return '网络没能连上，稍后再试';
     }

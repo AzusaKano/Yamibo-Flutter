@@ -14,8 +14,12 @@
 /// 别的东西。那边继续空实现，别删。
 library;
 
+import 'dart:convert';
+
 import '../http.dart' show YmHttpError;
+import 'forum_api.dart' show fetchForumThreadHtml;
 import 'forum_collection.dart';
+import 'forum_collection_source.dart';
 import 'forum_models.dart';
 import 'forum_search.dart';
 
@@ -27,6 +31,7 @@ class CollectionUpdateCandidate {
     required this.ruleKeyword,
     this.targetGroupId,
     this.targetMissing = false,
+    this.fromSource = false,
   });
 
   final String tid;
@@ -40,6 +45,9 @@ class CollectionUpdateCandidate {
 
   /// 规则原本指向的组已经不在了，落第一个组。
   final bool targetMissing;
+
+  /// 候选来自更新源帖子（与搜索规则是两条路）。
+  final bool fromSource;
 }
 
 /// 一次检查的结果。
@@ -48,6 +56,8 @@ class CollectionUpdateResult {
     this.candidates = const <CollectionUpdateCandidate>[],
     this.rulesRun = 0,
     this.rulesFailed = 0,
+    this.sourceFailed = false,
+    this.sourceFingerprint,
     this.errorCode,
   });
 
@@ -55,8 +65,16 @@ class CollectionUpdateResult {
   final int rulesRun;
   final int rulesFailed;
 
-  /// `WAF` / `LOGIN_REQUIRED` / `SEARCH_FORM` / `SEARCH_LOCATION` / `NETWORK` …
-  /// 只在「一条候选都没拿到、且有规则失败」时给出——那时不能报「已是最新」。
+  /// 来源路（更新源帖子）这次抓取 / 解析失败。
+  final bool sourceFailed;
+
+  /// 来源路这次读到的 JSON 指纹（没配源 / 失败 = null）。
+  /// 页面在 apply / cancel 之后拿它决定要不要前移「已消化版本」。
+  final String? sourceFingerprint;
+
+  /// `WAF` / `LOGIN_REQUIRED` / `SEARCH_FORM` / `SEARCH_LOCATION` /
+  /// `SOURCE_MISSING` / `NETWORK` …
+  /// 只在「一条候选都没拿到、且有失败」时给出——那时不能报「已是最新」。
   final String? errorCode;
 
   bool get isEmpty => candidates.isEmpty;
@@ -95,12 +113,18 @@ abstract class CollectionUpdateChecker {
   });
 }
 
-/// 默认实现：规则串行跑，一条失败不影响后面。
+/// 默认实现：来源先跑，规则串行在后，一条失败不影响后面的路。
 class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
-  ForumCollectionUpdateChecker({CollectionUpdateSearcher? searcher})
-      : _searcher = searcher ?? ForumSearchSearcher();
+  ForumCollectionUpdateChecker({
+    CollectionUpdateSearcher? searcher,
+    Future<String> Function(String tid)? sourceHtmlFetcher,
+  })  : _searcher = searcher ?? ForumSearchSearcher(),
+        _sourceHtmlFetcher = sourceHtmlFetcher ?? fetchForumThreadHtml;
 
   final CollectionUpdateSearcher _searcher;
+
+  /// 更新源帖子原文。测试喂假 HTML，生产就是普通 GET（不叠搜索冷却）。
+  final Future<String> Function(String tid) _sourceHtmlFetcher;
 
   @override
   Future<CollectionUpdateResult> check(
@@ -108,8 +132,11 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
     void Function(int done, int total)? onProgress,
   }) async {
     final rules = collection.updateRules;
-    if (rules.isEmpty) return const CollectionUpdateResult();
+    final sourceTid = collection.updateSourceTid.trim();
+    final hasSource = sourceTid.isNotEmpty;
+    if (rules.isEmpty && !hasSource) return const CollectionUpdateResult();
 
+    final total = rules.length + (hasSource ? 1 : 0);
     final known = <String>{for (final e in collection.flatEntries) e.tid};
     final claimed = <String>{};
     final firstGroupId =
@@ -117,12 +144,55 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
     final groupIds = <String>{for (final g in collection.groups) g.id};
 
     final out = <CollectionUpdateCandidate>[];
+    var rulesFailed = 0;
     var failed = 0;
     String? firstError;
+    String? sourceFingerprint;
+    var sourceFailed = false;
+    var done = 0;
+
+    // 来源先跑（页面顺序：来源卡在规则之上）。失败只记一路，不打断规则。
+    if (hasSource) {
+      done++;
+      onProgress?.call(done, total);
+      try {
+        final html = await _sourceHtmlFetcher(sourceTid);
+        final jsonText = extractCollectionJson(html);
+        if (jsonText == null) throw const _SourceMissing();
+        final fingerprint = sourceJsonFingerprint(jsonText);
+        sourceFingerprint = fingerprint;
+        // 指纹没变 = 这份内容已经消化过，跳过解析。
+        if (fingerprint != collection.sourceFingerprint) {
+          final json = jsonDecode(jsonText);
+          if (json is! Map<String, Object?>) throw const _SourceMissing();
+          final upstream = const YamiboCollectionCodec().decode(json);
+          for (final entry in upstream.flatEntries) {
+            if (entry.tid.isEmpty) continue;
+            if (known.contains(entry.tid) || claimed.contains(entry.tid)) {
+              continue;
+            }
+            claimed.add(entry.tid);
+            final groupName = upstream.groupOfEntry(entry.tid)?.name ?? '';
+            final mapped = ymGroupIdOfName(collection.groups, groupName);
+            out.add(CollectionUpdateCandidate(
+              tid: entry.tid,
+              title: entry.title,
+              ruleKeyword: '',
+              targetGroupId: mapped ?? firstGroupId,
+              fromSource: true,
+            ));
+          }
+        }
+      } catch (error) {
+        sourceFailed = true;
+        failed++;
+        firstError ??= _errorCodeOf(error);
+      }
+    }
 
     for (var i = 0; i < rules.length; i++) {
       final rule = rules[i];
-      onProgress?.call(i + 1, rules.length);
+      onProgress?.call(done + i + 1, total);
       try {
         final session = await _searcher.start(rule.keyword);
         final page1 = await _searcher.page(session, 1);
@@ -148,6 +218,7 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
         }
       } catch (error) {
         // 单条规则失败（WAF / 登录失效 / 表单抓不到 / 网络）不打断后续规则。
+        rulesFailed++;
         failed++;
         firstError ??= _errorCodeOf(error);
       }
@@ -156,7 +227,9 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
     return CollectionUpdateResult(
       candidates: out,
       rulesRun: rules.length,
-      rulesFailed: failed,
+      rulesFailed: rulesFailed,
+      sourceFailed: sourceFailed,
+      sourceFingerprint: sourceFingerprint,
       // 一条都没拿到又确实失败过 → 给错误码，界面不能报「已是最新」。
       errorCode: out.isEmpty && failed > 0 ? firstError : null,
     );
@@ -170,12 +243,20 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
   }
 
   String _errorCodeOf(Object error) {
+    if (error is _SourceMissing || error is FormatException) {
+      return 'SOURCE_MISSING';
+    }
     if (error is YmHttpError) {
       final code = error.code;
       if (code != null && code.isNotEmpty) return code;
     }
     return 'NETWORK';
   }
+}
+
+/// 来源帖里认不出 / 解析不了合集数据。带上明确错误码，界面给专门提示。
+class _SourceMissing implements Exception {
+  const _SourceMissing();
 }
 
 /// 把勾中的候选落进分组，返回**实际**加入的条数（已在合集中的跳过）。

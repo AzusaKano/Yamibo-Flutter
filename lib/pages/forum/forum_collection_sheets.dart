@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../../data/collection_prefs.dart';
 import '../../data/forum/collection_edit_rules.dart';
+import '../../data/forum/forum_api.dart' show fetchForumThreadHtml;
 import '../../data/forum/forum_collection.dart';
 import '../../data/forum/forum_collection_probe.dart';
+import '../../data/forum/forum_collection_source.dart';
 import '../../data/forum/forum_collection_update.dart';
 import '../../data/native_bridge.dart';
 import '../../design/theme.dart';
@@ -694,6 +696,9 @@ class _UpdateCandidateRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = YmScope.of(context).colors;
     final suffix = candidate.targetMissing ? '（原目标组已不存在，放入第一个分组）' : '';
+    final origin = candidate.fromSource
+        ? '来自更新源'
+        : '命中「${candidate.ruleKeyword}」';
     return YmPressable(
       kind: YmPressKind.row,
       radius: BorderRadius.zero,
@@ -724,7 +729,7 @@ class _UpdateCandidateRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '命中「${candidate.ruleKeyword}」 · 加入「$groupName」$suffix',
+                    '$origin · 加入「$groupName」$suffix',
                     style: TextStyle(
                       fontSize: YmFont.small12,
                       height: 1.4,
@@ -811,6 +816,9 @@ String _safeFileName(String name) {
 
 /* ------------------------------ 导入 ------------------------------ */
 
+/// 导入面板里的哨兵：普通输入不会是这个串，用来区分「从帖子导入」这条路。
+const String _kImportFromPost = '\u0000import-from-post';
+
 /// 从文件导入：粘 JSON，或粘一堆帖子链接 / tid。
 ///
 /// 判重只看名字（剥副本后缀后比较）：同名弹 T21 让用户确认「仍要新建副本」；
@@ -844,7 +852,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
             showClose: false,
           ),
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 8),
             child: YmButton(
               label: '从文件选择',
               kind: YmButtonKind.tint,
@@ -857,6 +865,15 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
                 if (text == null || text.trim().isEmpty) return;
                 Navigator.of(ctx).pop(text);
               },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: YmButton(
+              label: '从帖子导入',
+              kind: YmButtonKind.tint,
+              expanded: true,
+              onTap: () => Navigator.of(ctx).pop(_kImportFromPost),
             ),
           ),
           ConstrainedBox(
@@ -881,6 +898,11 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
       },
     ),
   );
+  if (input == _kImportFromPost) {
+    if (!context.mounted) return;
+    await showCollectionImportFromPostSheet(context);
+    return;
+  }
   if (input == null || input.isEmpty || !context.mounted) return;
 
   final decoded = _decodeImport(input);
@@ -892,7 +914,114 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
     );
     return;
   }
+  await _importDecodedCollection(context, decoded);
+}
 
+/// 从帖子导入：抓帖子首楼里的合集 JSON，导入后把该帖登记为更新源。
+///
+/// 与「粘贴 tid 列表建合集」是两条路：那边是把一堆链接建成一个合集，
+/// 这里是拿帖子**内容**里的分享；不要合并成智能分流。
+Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
+  final controller = TextEditingController();
+  final input = await showYmSheet<String>(
+    context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) => _SheetBody(
+        children: [
+          YmSheetHeader(
+            title: '从帖子导入',
+            subtitle: '抓帖子首楼里的合集数据',
+            showClose: false,
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: YmSheetInput(
+              controller: controller,
+              hint: '帖子链接或 tid',
+              maxLines: 4,
+              minLines: 2,
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 12),
+            child: Text(
+              '导入后将以此帖为更新源。',
+              style: TextStyle(
+                fontSize: YmFont.small12,
+                height: 1.5,
+                color: YmScope.of(ctx).colors.text3,
+              ),
+            ),
+          ),
+          _SheetActions(
+            cancelText: '取消',
+            confirmText: '导入',
+            confirmEnabled: controller.text.trim().isNotEmpty,
+            onCancel: () => Navigator.of(ctx).pop(),
+            onConfirm: () => Navigator.of(ctx).pop(controller.text.trim()),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (input == null || input.isEmpty || !context.mounted) return;
+
+  final ref = const YamiboTidResolver().resolve(input);
+  if (ref == null) {
+    await showYmAlert(
+      context,
+      title: '导入失败',
+      content: '认不出帖子链接或 tid。',
+    );
+    return;
+  }
+
+  showYmToast(context, '正在读取帖子…');
+  String html;
+  try {
+    html = await fetchForumThreadHtml(ref.tid);
+  } catch (_) {
+    if (!context.mounted) return;
+    await showYmAlert(
+      context,
+      title: '导入失败',
+      content: '帖子读取失败，稍后再试。',
+    );
+    return;
+  }
+  if (!context.mounted) return;
+
+  final jsonText = extractCollectionJson(html);
+  Collection? decoded;
+  if (jsonText != null) {
+    try {
+      final json = jsonDecode(jsonText);
+      if (json is Map<String, Object?>) {
+        decoded = const YamiboCollectionCodec().decode(json);
+      }
+    } on FormatException {
+      decoded = null;
+    }
+  }
+  if (decoded == null) {
+    await showYmAlert(
+      context,
+      title: '导入失败',
+      content: '这个帖子里没有找到合集数据。',
+    );
+    return;
+  }
+  await _importDecodedCollection(context, decoded, sourceTid: ref.tid);
+}
+
+/// 导入的公共尾巴：判重确认 → 建副本 → 探活补标题 → 完成提示。
+/// [sourceTid] 非空时导入成功后登记为更新源（从帖子导入）。
+Future<void> _importDecodedCollection(
+  BuildContext context,
+  Collection decoded, {
+  String sourceTid = '',
+}) async {
   // 判重：同名才问。
   final duplicate =
       ForumCollectionStore.instance.hasName(decoded.name) && decoded.name.isNotEmpty;
@@ -908,6 +1037,9 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
   }
 
   final imported = ForumCollectionStore.instance.importCollection(decoded);
+  if (sourceTid.isNotEmpty) {
+    ForumCollectionStore.instance.setUpdateSource(imported.id, sourceTid);
+  }
   final tids = imported.flatEntries.map((e) => e.tid).toList();
   if (!context.mounted) return;
   if (tids.isNotEmpty) showYmToast(context, '正在核对 ${tids.length} 条…');

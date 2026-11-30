@@ -1,10 +1,12 @@
 // 合集「检查更新」：纯函数（预填关键词 / 章节闸 / 过滤 / 归属）、
 // checker（串行、进度、部分失败）、applier（落位与条数）。
 // 不联网：搜索用假实现喂搜索结果，不发任何请求。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
+import 'package:yamibo_flutter/data/forum/forum_collection_source.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
 import 'package:yamibo_flutter/data/forum/forum_models.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_update_rules_page.dart';
@@ -12,9 +14,10 @@ import 'package:yamibo_flutter/data/http.dart' show YmHttpError;
 
 /// 假搜索：按关键词给一页结果，关键词登记为 null 表示这条规则要失败。
 class _FakeSearcher implements CollectionUpdateSearcher {
-  _FakeSearcher(this.pages);
+  _FakeSearcher(this.pages, {this.order});
 
   final Map<String, List<ForumSearchItem>?> pages;
+  final List<String>? order;
   final List<String> started = <String>[];
   int _active = 0;
   int peakActive = 0;
@@ -22,6 +25,7 @@ class _FakeSearcher implements CollectionUpdateSearcher {
   @override
   Future<ForumSearchSession> start(String keyword) async {
     started.add(keyword);
+    order?.add('search:$keyword');
     final items = pages[keyword];
     if (items == null) throw YmHttpError('搜索不可用', code: 'WAF');
     _active++;
@@ -40,12 +44,66 @@ class _FakeSearcher implements CollectionUpdateSearcher {
   }
 }
 
+/// 假来源帖：返回给定 HTML，或直接失败。
+class _FakeSource {
+  _FakeSource({this.html = '', this.fail = false, this.order});
+
+  final String html;
+  final bool fail;
+  final List<String>? order;
+  final List<String> fetched = <String>[];
+
+  Future<String> fetch(String tid) async {
+    fetched.add(tid);
+    order?.add('fetch');
+    if (fail) throw YmHttpError('读取失败', code: 'NETWORK');
+    return html;
+  }
+}
+
+String _escaped(String text) {
+  var out = text.replaceAll('&', '&amp;');
+  out = out
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  return out.replaceAll('\n', '<br>');
+}
+
+String _threadFromJson(Map<String, Object?> json) {
+  final text = const JsonEncoder.withIndent('  ').convert(json);
+  return '<div class="message">${_escaped(text)}</div>';
+}
+
+Map<String, Object?> _upstreamJson({
+  String name = '甲',
+  List<(String, List<String>)> groups = const <(String, List<String>)>[
+    ('正篇', <String>['2', '3']),
+  ],
+}) =>
+    <String, Object?>{
+      'schema': 'yamibo.collection/3',
+      'name': name,
+      'groups': <Object?>[
+        for (final group in groups)
+          <String, Object?>{
+            'name': group.$1,
+            'entries': <Object?>[
+              for (final tid in group.$2)
+                <String, Object?>{'tid': tid, 'title': '第$tid话'},
+            ],
+          },
+      ],
+    };
+
 ForumSearchItem _item(String tid, String title, {String author = 'ろここ'}) =>
     ForumSearchItem(tid: tid, title: title, authorName: author);
 
 Collection _collection({
   List<UpdateRule> rules = const <UpdateRule>[],
   List<CollectionGroup>? groups,
+  String sourceTid = '',
+  String sourceFingerprint = '',
 }) =>
     Collection(
       id: 'c1',
@@ -56,6 +114,8 @@ Collection _collection({
             CollectionGroup(id: 'g2', name: '番外'),
           ],
       updateRules: rules,
+      updateSourceTid: sourceTid,
+      sourceFingerprint: sourceFingerprint,
     );
 
 void main() {
@@ -282,6 +342,178 @@ void main() {
       expect(result.candidates, isEmpty);
       expect(result.rulesFailed, 2);
       expect(result.errorCode, 'WAF');
+    });
+  });
+
+  group('更新源', () {
+    test('仅源：抓帖子、解析候选，不发任何搜索请求', () async {
+      final source = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final searcher = _FakeSearcher(<String, List<ForumSearchItem>?>{});
+      final checker = ForumCollectionUpdateChecker(
+        searcher: searcher,
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(sourceTid: '532897'));
+
+      expect(source.fetched, <String>['532897']);
+      expect(searcher.started, isEmpty);
+      expect(result.candidates.map((e) => e.tid), <String>['2', '3']);
+      expect(result.candidates.every((e) => e.fromSource), isTrue);
+      expect(result.rulesRun, 0);
+      expect(result.sourceFingerprint, isNotNull);
+      expect(result.errorCode, isNull);
+    });
+
+    test('仅规则：不抓源', () async {
+      final source = _FakeSource();
+      final searcher = _FakeSearcher(<String, List<ForumSearchItem>?>{
+        '甲': <ForumSearchItem>[_item('1', '第1话')],
+      });
+      final checker = ForumCollectionUpdateChecker(
+        searcher: searcher,
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(rules: const <UpdateRule>[
+        UpdateRule(keyword: '甲'),
+      ]));
+      expect(source.fetched, isEmpty);
+      expect(result.candidates.single.tid, '1');
+      expect(result.candidates.single.fromSource, isFalse);
+      expect(result.sourceFingerprint, isNull);
+    });
+
+    test('皆无：零请求', () async {
+      final source = _FakeSource();
+      final searcher = _FakeSearcher(<String, List<ForumSearchItem>?>{});
+      final checker = ForumCollectionUpdateChecker(
+        searcher: searcher,
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection());
+      expect(source.fetched, isEmpty);
+      expect(searcher.started, isEmpty);
+      expect(result.candidates, isEmpty);
+    });
+
+    test('两者皆用：来源先跑，规则跳过已认领的 tid', () async {
+      final order = <String>[];
+      final source = _FakeSource(
+        html: _threadFromJson(_upstreamJson(
+          groups: <(String, List<String>)>[('正篇', <String>['9'])],
+        )),
+        order: order,
+      );
+      final searcher = _FakeSearcher(
+        <String, List<ForumSearchItem>?>{
+          '甲': <ForumSearchItem>[_item('9', '第9话'), _item('10', '第10话')],
+        },
+        order: order,
+      );
+      final checker = ForumCollectionUpdateChecker(
+        searcher: searcher,
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(
+        sourceTid: '532897',
+        rules: const <UpdateRule>[UpdateRule(keyword: '甲')],
+      ));
+
+      expect(order, <String>['fetch', 'search:甲'], reason: '来源先于规则');
+      expect(result.candidates.map((e) => e.tid), <String>['9', '10']);
+      expect(result.candidates.first.fromSource, isTrue);
+      expect(result.candidates.last.fromSource, isFalse);
+    });
+
+    test('来源失败不打断规则；只有零候选且有失败才给错误码', () async {
+      final source = _FakeSource(fail: true);
+      final searcher = _FakeSearcher(<String, List<ForumSearchItem>?>{
+        '甲': <ForumSearchItem>[_item('1', '第1话')],
+      });
+      final checker = ForumCollectionUpdateChecker(
+        searcher: searcher,
+        sourceHtmlFetcher: source.fetch,
+      );
+      final withRules = await checker.check(_collection(
+        sourceTid: '532897',
+        rules: const <UpdateRule>[UpdateRule(keyword: '甲')],
+      ));
+      expect(withRules.candidates.single.tid, '1');
+      expect(withRules.sourceFailed, isTrue);
+      expect(withRules.rulesFailed, 0);
+      expect(withRules.errorCode, isNull);
+
+      final onlySource = await checker.check(_collection(sourceTid: '532897'));
+      expect(onlySource.candidates, isEmpty);
+      expect(onlySource.errorCode, 'NETWORK');
+      expect(onlySource.sourceFailed, isTrue);
+    });
+
+    test('认不出 JSON → SOURCE_MISSING', () async {
+      final source = _FakeSource(html: '<div class="message">没有分享内容</div>');
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{}),
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(sourceTid: '532897'));
+      expect(result.errorCode, 'SOURCE_MISSING');
+    });
+
+    test('指纹未变：跳过差集，不出候选', () async {
+      final json = _upstreamJson();
+      final html = _threadFromJson(json);
+      final fp = sourceJsonFingerprint(extractCollectionJson(html)!);
+      final source = _FakeSource(html: html);
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{}),
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(
+        sourceTid: '532897',
+        sourceFingerprint: fp,
+      ));
+      expect(result.candidates, isEmpty);
+      expect(result.sourceFingerprint, fp);
+      expect(result.errorCode, isNull);
+    });
+
+    test('来源组名映射：同名落对应组，缺组落第一组', () async {
+      final source = _FakeSource(
+        html: _threadFromJson(_upstreamJson(groups: <(String, List<String>)>[
+          ('番外', <String>['5']),
+          ('不存在的组', <String>['6']),
+        ])),
+      );
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{}),
+        sourceHtmlFetcher: source.fetch,
+      );
+      final result = await checker.check(_collection(sourceTid: '532897'));
+      expect(result.candidates[0].targetGroupId, 'g2');
+      expect(result.candidates[1].targetGroupId, 'g1');
+      expect(result.candidates.any((e) => e.targetMissing), isFalse);
+    });
+
+    test('进度总数 = 来源(0/1) + 规则数', () async {
+      final source = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{
+          '甲': <ForumSearchItem>[],
+          '乙': <ForumSearchItem>[],
+        }),
+        sourceHtmlFetcher: source.fetch,
+      );
+      final calls = <String>[];
+      await checker.check(
+        _collection(
+          sourceTid: '532897',
+          rules: const <UpdateRule>[
+            UpdateRule(keyword: '甲'),
+            UpdateRule(keyword: '乙'),
+          ],
+        ),
+        onProgress: (done, total) => calls.add('$done/$total'),
+      );
+      expect(calls, <String>['1/3', '2/3', '3/3']);
     });
   });
 

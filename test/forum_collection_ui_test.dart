@@ -1,6 +1,7 @@
 // 合集界面回归（不联网）：入口随开关出现 / 列表副行 / 内页组头折叠与条目状态。
 // 只断言协议与状态，不碰任何观感数值。
 import 'dart:async' show Completer;
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -666,9 +667,9 @@ void main() {
     final g = store.addGroup(c.id, '番外')!;
     await pumpRulesPage(tester, c.id);
 
-    // 三个输入框按顺序：关键词 / 排除词 / 作者
-    await tester.enterText(find.byType(TextField).at(1), '番外、公告');
-    await tester.enterText(find.byType(TextField).at(2), 'ろここ');
+    // 四个输入框按顺序：更新源 / 关键词 / 排除词 / 作者
+    await tester.enterText(find.byType(TextField).at(2), '番外、公告');
+    await tester.enterText(find.byType(TextField).at(3), 'ろここ');
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('第一个分组'));
@@ -705,8 +706,8 @@ void main() {
     expect(find.text('规则 1'), findsOneWidget);
     expect(find.text('规则 2'), findsOneWidget);
 
-    // 第二张卡的关键词是第 4 个输入框（每张卡：关键词 / 排除词 / 作者）
-    await tester.enterText(find.byType(TextField).at(3), '乙');
+    // 第二张卡的关键词是第 5 个输入框（来源一个 + 每张卡三个）
+    await tester.enterText(find.byType(TextField).at(4), '乙');
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -737,6 +738,194 @@ void main() {
     expect(store.byId(c.id)!.updateRules, isEmpty);
     expect(store.byId(c.id)!.lastCheckedAt, checkedAt, reason: '删规则不连带清上次检查');
     expect(find.text('打开更新规则'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('更新规则页：有源时来源卡已填、不摆预填卡；清空保存 = 退订并回灰显',
+      (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '若能成为你');
+    store.setUpdateSource(c.id, '532897');
+    await pumpPage(tester, ForumCollectionPage(collectionId: c.id));
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('先设置更新规则'), findsNothing, reason: '有源即可检查');
+    await tester.tap(find.text('设置更新规则'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('更新源'), findsOneWidget);
+    expect(find.text('532897'), findsOneWidget);
+    expect(find.text('检查更新时会先看这个帖子有没有新内容。'), findsOneWidget);
+    expect(find.text('规则 1'), findsNothing, reason: '有源不摆关键词预填卡');
+    expect(find.textContaining('还没有规则'), findsNothing);
+
+    // 来源输入框是第一个文本框；清空并保存
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.updateSourceTid, isEmpty);
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('先设置更新规则'), findsOneWidget, reason: '退订后回灰显');
+    await drain(tester);
+  });
+
+  testWidgets('检查更新：只有更新源也可点，进度总数含源', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    store.setUpdateSource(c.id, '532897');
+    final checker = _CountingChecker(gate: Completer<CollectionUpdateResult>());
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('先设置更新规则'), findsNothing);
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    expect(checker.calls, 1);
+    expect(find.text('正在检查 1/1'), findsOneWidget);
+
+    checker.gate!.complete(const CollectionUpdateResult());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('已是最新'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('结果弹层：来源候选副行写「来自更新源」', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g1 = store.byId(c.id)!.groups.first.id;
+    final checker = _CountingChecker(
+      result: CollectionUpdateResult(
+        candidates: <CollectionUpdateCandidate>[
+          CollectionUpdateCandidate(
+            tid: '2',
+            title: '第2话',
+            ruleKeyword: '',
+            targetGroupId: g1,
+            fromSource: true,
+          ),
+        ],
+      ),
+    );
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置更新规则'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '532897');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('发现 1 条更新'), findsOneWidget);
+    expect(find.textContaining('来自更新源'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('从帖子导入：写入合集并登记更新源，弹层有告知句', (tester) async {
+    final sourceHtml = _postHtmlFixture();
+    ForumHttp.debugHandler = (url) async {
+      if (url.contains('tid=532897')) {
+        return ForumRawResponse(status: 200, body: sourceHtml);
+      }
+      return ForumRawResponse(status: 200, body: '');
+    };
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('打开导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('从帖子导入'), findsOneWidget);
+
+    await tester.tap(find.text('从帖子导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入后将以此帖为更新源。'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '532897');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入完成'), findsOneWidget);
+    final store = ForumCollectionStore.instance;
+    expect(store.collections.length, 1);
+    expect(store.collections.single.updateSourceTid, '532897');
+    expect(store.collections.single.name, '分享的合集');
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('从帖子导入：认不出内容时提示，不建合集', (tester) async {
+    ForumHttp.debugHandler = (url) async =>
+        ForumRawResponse(status: 200, body: '<div class="message">只有文字</div>');
+    addTearDown(() {
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('打开导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开导入'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从帖子导入'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '532897');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('这个帖子里没有找到合集数据。'), findsOneWidget);
+    expect(ForumCollectionStore.instance.collections, isEmpty);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
     await drain(tester);
   });
 
@@ -897,8 +1086,7 @@ void main() {
 }
 
 /// 检查更新的假实现：记调用次数，可挂一个闸门让「检查中」停在那里。
-class _CountingChecker implements CollectionUpdateChecker {
-  _CountingChecker({this.result = const CollectionUpdateResult(), this.gate});
+class _CountingChecker implements CollectionUpdateChecker {  _CountingChecker({this.result = const CollectionUpdateResult(), this.gate});
 
   final CollectionUpdateResult result;
   final Completer<CollectionUpdateResult>? gate;
@@ -910,9 +1098,35 @@ class _CountingChecker implements CollectionUpdateChecker {
     void Function(int done, int total)? onProgress,
   }) {
     calls++;
-    onProgress?.call(1, collection.updateRules.length);
+    final total = collection.updateRules.length +
+        (collection.updateSourceTid.isNotEmpty ? 1 : 0);
+    onProgress?.call(1, total);
     final pending = gate;
     if (pending != null) return pending.future;
     return Future<CollectionUpdateResult>.value(result);
   }
+}
+
+/// 一份真实的 v3 导出文本，按帖子纯文本的转义规则包进首楼容器。
+String _postHtmlFixture() {
+  final json = <String, Object?>{
+    'schema': 'yamibo.collection/3',
+    'name': '分享的合集',
+    'groups': <Object?>[
+      <String, Object?>{
+        'name': '正篇',
+        'entries': <Object?>[
+          <String, Object?>{'tid': '1', 'title': '第1话'},
+        ],
+      },
+    ],
+  };
+  final text = const JsonEncoder.withIndent('  ').convert(json);
+  final escaped = text
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('\n', '<br>');
+  return '<div class="message">$escaped</div>';
 }

@@ -49,6 +49,17 @@ void main() {
       expect(json.containsKey('updateEnabled'), isFalse);
     });
 
+    test('更新源与来源指纹永不进导出（导入方从空开始）', () {
+      final json = _codec.encode(const Collection(
+        id: 'c1',
+        name: '甲',
+        updateSourceTid: '532897',
+        sourceFingerprint: 'abc123',
+      ));
+      expect(json.containsKey('updateSourceTid'), isFalse);
+      expect(json.containsKey('sourceFingerprint'), isFalse);
+    });
+
     test('规则的 targetGroup 是组名而不是本机组 id', () {
       const c = Collection(
         id: 'c1',
@@ -138,6 +149,15 @@ void main() {
       final again = _codec.encode(c);
       expect(again['newEntryAtFront'], isTrue);
       expect(_codec.decode(again).newEntryAtFront, isTrue);
+    });
+
+    test('v3：导入不读源字段，导进来的合集从「没有源」开始', () {
+      final json = _v3Sample();
+      json['updateSourceTid'] = '532897';
+      json['sourceFingerprint'] = 'abc123';
+      final c = _codec.decode(json);
+      expect(c.updateSourceTid, isEmpty);
+      expect(c.sourceFingerprint, isEmpty);
     });
 
     test('v2：条目照读，规则与类型为空，且算旧格式', () {
