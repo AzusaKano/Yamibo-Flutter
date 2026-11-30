@@ -163,15 +163,31 @@ class _ForumHomePageState extends State<ForumHomePage> {
   }
 }
 
-class _Body extends StatelessWidget {
+class _Body extends StatefulWidget {
   const _Body({required this.home, required this.hot});
 
   final ForumHome home;
   final List<ForumThreadSummary> hot;
 
   @override
+  State<_Body> createState() => _BodyState();
+}
+
+class _BodyState extends State<_Body> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(0, 14, 0, 8),
       children: [
         // 游客提示条（拆件表 A-02：YmTip 口径）；登录后整条收掉
@@ -186,18 +202,18 @@ class _Body extends StatelessWidget {
             valueListenable: forumRecentBoards,
             builder: (context, recent, _) => _RecentBar(recent: recent),
           ),
-        for (final cat in home.cats) ...[
+        for (final cat in widget.home.cats) ...[
           _CatCard(cat: cat),
           const SizedBox(height: 14),
         ],
-        if (hot.isNotEmpty) ...[
+        if (widget.hot.isNotEmpty) ...[
           // 站方口径的名字（PC 版 DIY 模块就叫「热点推荐」）；条目跨板块，
           // 没有单一出处板块，不挂「動漫區 ›」跳转
           const YmSectionHeader(title: '热点推荐'),
           const SizedBox(height: 9),
           YmCardList(
             children: [
-              for (final t in hot)
+              for (final t in widget.hot)
                 YmForumThreadRow(
                   thread: t,
                   onTap: () => openForumThread(context, t),
@@ -205,7 +221,7 @@ class _Body extends StatelessWidget {
             ],
           ),
         ],
-        if (home.cats.isEmpty && hot.isEmpty)
+        if (widget.home.cats.isEmpty && widget.hot.isEmpty)
           const YmStateView(
             title: '论坛没能打开',
             desc: '站点没有返回任何板块',

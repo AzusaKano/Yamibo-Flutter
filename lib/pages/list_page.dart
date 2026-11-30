@@ -26,6 +26,16 @@ class ListPage extends StatefulWidget {
 }
 
 class _ListPageState extends State<ListPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   static const _sorts = <(String, String, String, String, bool)>[
     // key, label, asc, desc, 首次点选默认降序
     ('updated', '最近更新', 'updated_at', '-updated_at', true),
@@ -116,6 +126,7 @@ class _ListPageState extends State<ListPage> {
           ),
           Expanded(
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.only(bottom: 8),
               children: [
                 Padding(

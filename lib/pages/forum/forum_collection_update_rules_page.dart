@@ -49,6 +49,10 @@ class _ForumCollectionUpdateRulesPageState
   /// 打开时的更新源 tid（已收敛成 tid）。与 [_source] 的解析结果比较判脏。
   late final String _initialSource;
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
   Collection? get _collection =>
       ForumCollectionStore.instance.byId(widget.collectionId);
 
@@ -85,6 +89,7 @@ class _ForumCollectionUpdateRulesPageState
     for (final draft in _drafts) {
       draft.dispose();
     }
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -208,6 +213,7 @@ class _ForumCollectionUpdateRulesPageState
             ),
             Expanded(
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                 children: [
                   Text(

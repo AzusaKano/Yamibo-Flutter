@@ -48,7 +48,7 @@ Future<String?> showCollectionMoveTargetSheet(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
           ),
-          child: SingleChildScrollView(
+          child: _SheetYScroll(
             child: YmCardList(
               margin: EdgeInsets.zero,
               children: [
@@ -527,7 +527,7 @@ Future<void> showCollectionPickSheet(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
           ),
-          child: SingleChildScrollView(
+          child: _SheetYScroll(
             child: YmCardList(
               margin: EdgeInsets.zero,
               children: [
@@ -588,7 +588,7 @@ Future<String?> showCollectionTargetGroupSheet(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
           ),
-          child: SingleChildScrollView(
+          child: _SheetYScroll(
             child: YmCardList(
               margin: EdgeInsets.zero,
               children: [
@@ -665,7 +665,7 @@ Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
               ),
-              child: SingleChildScrollView(
+              child: _SheetYScroll(
                 child: YmCardList(
                   margin: EdgeInsets.zero,
                   children: [
@@ -1163,3 +1163,34 @@ Future<String> ymReadClipboardText() async {
 
 /// 开关当前状态（供书架 / 帖子页判断入口是否出现）。
 bool get ymCollectionEnabled => YmCollectionPrefs.instance.enabled;
+
+/* ------------------------------ 弹层长列表 ------------------------------ */
+
+/// 弹层里的竖向可滚块（外层 `ConstrainedBox` 已经限高）。
+///
+/// 有状态只为持一个 [ScrollController]：竖向滚动条要能拖，就得有位置可指；
+/// 全局 [YmScrollBehavior] 对没有 controller 的滚动块不出条。
+class _SheetYScroll extends StatefulWidget {
+  const _SheetYScroll({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_SheetYScroll> createState() => _SheetYScrollState();
+}
+
+class _SheetYScrollState extends State<_SheetYScroll> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        controller: _scroll,
+        child: widget.child,
+      );
+}

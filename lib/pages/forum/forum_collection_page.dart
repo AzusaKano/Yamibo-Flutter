@@ -47,6 +47,16 @@ class ForumCollectionPage extends StatefulWidget {
 }
 
 class _ForumCollectionPageState extends State<ForumCollectionPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   final GlobalKey _menuKey = GlobalKey();
   bool _menuOpen = false;
 
@@ -555,6 +565,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                 YmTopBar(leading: const YmBackButton(), title: '合集'),
                 Expanded(
                   child: ListView(
+                    controller: _scroll,
                     children: const [YmStateView(title: '这个合集已经不在了')],
                   ),
                 ),
@@ -593,6 +604,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
                   children: [
                     collection.entryCount == 0
                         ? ListView(
+                            controller: _scroll,
                             children: const [
                               YmStateView(
                                 title: '这个合集还没有条目',
@@ -730,6 +742,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
     }
 
     return ListView(
+      controller: _scroll,
       padding: const EdgeInsets.only(top: 14, bottom: 10),
       children: [
         if (meta.isNotEmpty)

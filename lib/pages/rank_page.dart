@@ -24,6 +24,16 @@ class RankPage extends StatefulWidget {
 }
 
 class _RankPageState extends State<RankPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   bool _novel = true;
 
   @override
@@ -70,10 +80,12 @@ class _RankPageState extends State<RankPage> {
                     builder: (context, feed, reload) {
                       if (feed.items.isEmpty) {
                         return ListView(
+                          controller: _scroll,
                           children: const [YmStateView(title: '暂无排行')],
                         );
                       }
                       return ListView(
+                        controller: _scroll,
                         padding: const EdgeInsets.only(bottom: 8),
                         children: [
                           YmCardList(

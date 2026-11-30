@@ -56,6 +56,9 @@ class NovelDetailPage extends StatefulWidget {
 }
 
 class _NovelDetailPageState extends State<NovelDetailPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
   final ValueNotifier<String> _sub = ValueNotifier<String>('正在读取…');
   bool _desc = false;
   bool _showAll = false;
@@ -112,6 +115,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   void dispose() {
     YmLibrary.instance.removeListener(_onLibrary);
     _sub.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -251,6 +255,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                 });
                 return _Body(
                   detail: detail,
+                  scroll: _scroll,
                   // 数据还没换成在线版本 ⇒ 服务端写操作先不放行（令牌可能是旧的）
                   locked: !fresh,
                   // 只在「从书签进来、且本机还没写下新进度」时生效
@@ -279,6 +284,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
 class _Body extends StatelessWidget {
   const _Body({
     required this.detail,
+    required this.scroll,
     required this.resumeChaptId,
     required this.desc,
     required this.showAll,
@@ -290,6 +296,9 @@ class _Body extends StatelessWidget {
   });
 
   final YmNovelDetail detail;
+
+  /// 页面级滚动控制器由 State 持有：滚动条要能拖就得有位置可指。
+  final ScrollController scroll;
 
   /// 数据还不是在线版本（本机副本 / 刷新失败）：收藏这类服务端写操作先不放行。
   final bool locked;
@@ -350,6 +359,7 @@ class _Body extends StatelessWidget {
     final primaryLabel = point.has ? '继续阅读' : '开始阅读';
 
     return ListView(
+      controller: scroll,
       padding: const EdgeInsets.only(bottom: 10),
       children: [
         // summary 卡：封面 / 标题 / 作者 · 发布日期 / 标签 / 操作 / 三项指标

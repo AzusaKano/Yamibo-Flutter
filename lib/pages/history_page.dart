@@ -24,6 +24,16 @@ class HistoryPage extends StatefulWidget {
 }
 
 class _HistoryPageState extends State<HistoryPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   bool _selecting = false;
   final Set<String> _sel = <String>{};
 
@@ -107,6 +117,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   Expanded(
                     child: entries.isEmpty
                         ? ListView(
+                            controller: _scroll,
                             children: [
                               YmStateView(
                                 title: '还没有阅读记录',
@@ -117,6 +128,7 @@ class _HistoryPageState extends State<HistoryPage> {
                             ],
                           )
                         : ListView(
+                            controller: _scroll,
                             // 顶栏线到第一条之间留 14（对齐首页 / 列表页）
                             padding: EdgeInsets.only(
                               top: 14,

@@ -29,6 +29,9 @@ class RcmdsPage extends StatefulWidget {
 }
 
 class _RcmdsPageState extends State<RcmdsPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
   final ValueNotifier<String> _sub = ValueNotifier<String>('正在加载…');
   String _sortKey = 'created';
   bool _desc = true;
@@ -44,6 +47,7 @@ class _RcmdsPageState extends State<RcmdsPage> {
   @override
   void dispose() {
     _sub.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -145,6 +149,7 @@ class _RcmdsPageState extends State<RcmdsPage> {
           ),
           Expanded(
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.only(bottom: 8),
               children: [
                 // 未登录不露排序：内容都还没拿到

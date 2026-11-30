@@ -186,7 +186,11 @@ class YmMenuMotion {
 }
 
 /// 菜单面板（A 类壳 + 行内容）。
-class YmMenuPanel extends StatelessWidget {
+///
+/// 有状态只为持一个 [ScrollController]：动作多、maxHeight 卡住时会滚，
+/// 滚动条要能拖就得有位置可指（全局 [YmScrollBehavior] 对没有 controller 的
+/// 滚动块不出条）。
+class YmMenuPanel extends StatefulWidget {
   const YmMenuPanel({
     super.key,
     required this.sections,
@@ -204,10 +208,23 @@ class YmMenuPanel extends StatelessWidget {
   final ValueChanged<YmMenuItemData>? onActivate;
   final String? semanticLabel;
 
+  @override
+  State<YmMenuPanel> createState() => _YmMenuPanelState();
+}
+
+class _YmMenuPanelState extends State<YmMenuPanel> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   void _activate(YmMenuItemData item) {
     if (!item.enabled) return;
-    if (onActivate != null) {
-      onActivate!(item);
+    if (widget.onActivate != null) {
+      widget.onActivate!(item);
     } else {
       item.onTap?.call();
     }
@@ -216,11 +233,11 @@ class YmMenuPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = YmScope.of(context).colors;
-    final minW = width ?? YmMenuMetrics.minWidth;
-    final maxW = width ?? maxWidth;
+    final minW = widget.width ?? YmMenuMetrics.minWidth;
+    final maxW = widget.width ?? widget.maxWidth;
 
     final rows = <Widget>[];
-    for (final section in sections) {
+    for (final section in widget.sections) {
       if (section.label != null) {
         rows.add(YmMenuGroupLabel(section.label!));
       }
@@ -250,7 +267,7 @@ class YmMenuPanel extends StatelessWidget {
       constraints: BoxConstraints(
         minWidth: minW,
         maxWidth: maxW,
-        maxHeight: maxHeight,
+        maxHeight: widget.maxHeight,
       ),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -260,6 +277,7 @@ class YmMenuPanel extends StatelessWidget {
         boxShadow: YmShadows.menu,
       ),
       child: SingleChildScrollView(
+        controller: _scroll,
         padding: const EdgeInsets.all(YmMenuMetrics.panelPad),
         physics: const ClampingScrollPhysics(),
         child: Column(
@@ -270,13 +288,13 @@ class YmMenuPanel extends StatelessWidget {
       ),
     );
 
-    final sized = width == null ? IntrinsicWidth(child: panel) : panel;
+    final sized = widget.width == null ? IntrinsicWidth(child: panel) : panel;
     // 菜单是 PopupRoute，页面不在 Scaffold 的 Material 下。没有 Material 时
     // Text 会继承 Flutter 调试用的黄色双下划线；透明 Material 只补默认 TextStyle。
     return Material(
       type: MaterialType.transparency,
       child: Semantics(
-        label: semanticLabel,
+        label: widget.semanticLabel,
         explicitChildNodes: true,
         child: sized,
       ),
@@ -683,6 +701,7 @@ class _YmMenuRoute extends PopupRoute<void> {
     if (!_closed.isCompleted) _closed.complete();
     super.dispose();
   }
+
 }
 
 class _YmMenuPage extends StatelessWidget {

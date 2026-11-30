@@ -21,8 +21,23 @@ import 'routes.dart';
 ///
 /// 版本号取自安装包（`YmAppVersion`，读 versionName/versionCode），不写死；
 /// 升版本只改 `pubspec.yaml`。
-class AboutPage extends StatelessWidget {
+class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
+
+  @override
+  State<AboutPage> createState() => _AboutPageState();
+}
+
+class _AboutPageState extends State<AboutPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +51,7 @@ class AboutPage extends StatelessWidget {
           const YmTopBar(leading: YmBackButton(), title: '关于'),
           Expanded(
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.only(bottom: 24),
               children: [
                 const SizedBox(height: 24),
@@ -512,21 +528,50 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 /// 许可全文弹层：一条许可一屏，长文只在这里滚动，关于页保持一屏内可扫。
 Future<void> _showLicense(BuildContext context, _OssEntry entry) {
-  final c = YmScope.of(context).colors;
   return showYmSheet<void>(
     context,
-    builder: (_) => Padding(
+    builder: (_) => _LicenseSheet(entry: entry),
+  );
+}
+
+/// 许可全文弹层的内容体。
+///
+/// 有状态只为持一个 [ScrollController]：滚动条要能拖，就得有位置可指
+/// （全局 [YmScrollBehavior] 对没有 controller 的滚动块不出条）。
+class _LicenseSheet extends StatefulWidget {
+  const _LicenseSheet({required this.entry});
+
+  final _OssEntry entry;
+
+  @override
+  State<_LicenseSheet> createState() => _LicenseSheetState();
+}
+
+class _LicenseSheetState extends State<_LicenseSheet> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          YmSheetHeader(title: entry.name),
+          YmSheetHeader(title: widget.entry.name),
           const SizedBox(height: 10),
           Flexible(
             child: SingleChildScrollView(
+              controller: _scroll,
               child: Text(
-                entry.text,
+                widget.entry.text,
                 style: TextStyle(
                   fontSize: YmFont.small12,
                   height: 1.7,
@@ -537,6 +582,6 @@ Future<void> _showLicense(BuildContext context, _OssEntry entry) {
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }

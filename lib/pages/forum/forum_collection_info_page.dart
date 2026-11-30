@@ -34,6 +34,10 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
   late final TextEditingController _intro;
   late final TextEditingController _custom;
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
   /// 当前类型。空 = 未声明。
   String _kind = '';
 
@@ -63,6 +67,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
     _name.dispose();
     _intro.dispose();
     _custom.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -157,6 +162,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
               child: collection == null
                   ? const SizedBox.shrink()
                   : ListView(
+                      controller: _scroll,
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                       children: [
                         YmField(

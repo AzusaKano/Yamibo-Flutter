@@ -7,6 +7,7 @@ import 'data/theme_prefs.dart';
 import 'design/theme.dart';
 import 'design/tokens.dart';
 import 'design/widgets/bottom_nav.dart';
+import 'design/widgets/scroll_rail.dart';
 import 'pages/forum/forum_home_page.dart';
 import 'pages/home_page.dart';
 import 'pages/mine_page.dart';
@@ -33,6 +34,9 @@ class _YamiboAppState extends State<YamiboApp> {
         return MaterialApp(
           title: '百合会Flutter',
           debugShowCheckedModeBanner: false,
+          // 竖向滚动条（iOS 式 Overlay）。挂在 MaterialApp 上，ScrollConfiguration
+          // 包住 Navigator，弹层 / 对话框这些 overlay 路由自动继承，不必逐页手包。
+          scrollBehavior: const YmScrollBehavior(),
           // 文本框长按菜单（复制 / 粘贴 / 全选）等 Material 内置文案走中文。
           // 之前没配本地化，一直显示英文 Copy / Paste（2026-11-25 用户反馈）。
           locale: const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),

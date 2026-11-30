@@ -30,6 +30,9 @@ class FavPage extends StatefulWidget {
 }
 
 class _FavPageState extends State<FavPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
   final List<YmFavItem> _items = <YmFavItem>[];
 
   /// 已经加载到第几页（0 = 还没拿到第一页）。
@@ -136,6 +139,7 @@ class _FavPageState extends State<FavPage> {
 
         if (_items.isEmpty) {
           return ListView(
+            controller: _scroll,
             children: [
               YmStateView(
                 title: '还没有收藏',
@@ -146,6 +150,7 @@ class _FavPageState extends State<FavPage> {
         }
 
         return ListView(
+          controller: _scroll,
           // 顶栏线到第一条之间留 14（对齐首页 / 列表页）
           padding: const EdgeInsets.only(top: 14, bottom: 8),
           children: [
@@ -191,6 +196,7 @@ class _FavPageState extends State<FavPage> {
   @override
   void dispose() {
     _subtitle.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 

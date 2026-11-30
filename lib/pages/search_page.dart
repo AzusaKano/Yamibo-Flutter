@@ -51,6 +51,10 @@ class _SearchPageState extends State<SearchPage> {
 
   final _keyword = TextEditingController();
   final _author = TextEditingController();
+
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
   String _type = '全部';
   String _status = '全部状态';
   String _workCat = '全部分类';
@@ -82,6 +86,7 @@ class _SearchPageState extends State<SearchPage> {
     YmSession.account.removeListener(_onAccount);
     _keyword.dispose();
     _author.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -178,6 +183,7 @@ class _SearchPageState extends State<SearchPage> {
                   onLogin: () => ymPush(context, const LoginPage()),
                 )
               : ListView(
+                  controller: _scroll,
                   padding: const EdgeInsets.only(bottom: 10),
                   children: [
                     _searchBox(context),

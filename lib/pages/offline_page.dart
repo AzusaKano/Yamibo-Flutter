@@ -31,6 +31,16 @@ class OfflinePage extends StatefulWidget {
 }
 
 class _OfflinePageState extends State<OfflinePage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   /// null = 全部；`novel` / `manga` / `forum` = 只看这一类。
   String? _source;
 
@@ -190,9 +200,13 @@ class _OfflinePageState extends State<OfflinePage> {
   Widget _body(YmColors c, List<YmOfflineWork> works, double safeBottom) {
     if (works.isEmpty) {
       // 空态：只有这一句（用户要求，不加副文案、不加引导按钮）
-      return ListView(children: const <Widget>[YmStateView(title: '还没有内容')]);
+      return ListView(
+        controller: _scroll,
+        children: const <Widget>[YmStateView(title: '还没有内容')],
+      );
     }
     return ListView(
+      controller: _scroll,
       padding: EdgeInsets.only(
         bottom: _selecting
             ? YmSelectMetrics.pageBottomInset + safeBottom

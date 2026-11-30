@@ -97,6 +97,13 @@ class _ShelfPageState extends State<ShelfPage> {
   /// 搜索态：本页常驻在 IndexedStack 里，返回键拦截不能在别的 tab 上生效。
   static const int _rootTabShelf = 2;
 
+  /// 四个 tab 各一只：切换 tab 时只挂一只，所以互不干扰；
+  /// 共一只会把上一页的位移带过来。没有 controller 的滚动块不出滚动条。
+  final ScrollController _scrollLocal = ScrollController();
+  final ScrollController _scrollTracked = ScrollController();
+  final ScrollController _scrollCollection = ScrollController();
+  final ScrollController _scrollOnline = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -111,6 +118,10 @@ class _ShelfPageState extends State<ShelfPage> {
     _kw.dispose();
     _kwFocus.dispose();
     _onlineSub.dispose();
+    _scrollLocal.dispose();
+    _scrollTracked.dispose();
+    _scrollCollection.dispose();
+    _scrollOnline.dispose();
     super.dispose();
   }
 
@@ -210,6 +221,7 @@ class _ShelfPageState extends State<ShelfPage> {
       // 书架本来就没书 → 还是原来的空态；有书但被筛没了 → 一句空结果。
       if (lib.shelfEntries.isEmpty) {
         return ListView(
+          controller: _scrollLocal,
           children: [
             YmStateView(
               title: '书架是空的',
@@ -221,11 +233,13 @@ class _ShelfPageState extends State<ShelfPage> {
         );
       }
       return ListView(
+        controller: _scrollLocal,
         children: const [YmStateView(title: '没有匹配的内容')],
       );
     }
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     return ListView(
+      controller: _scrollLocal,
       padding: EdgeInsets.only(
         bottom: _selecting ? YmSelectMetrics.pageBottomInset + safeBottom : 10,
       ),
@@ -353,6 +367,7 @@ class _ShelfPageState extends State<ShelfPage> {
     if (items.isEmpty) {
       if (store.trackedRecords.isEmpty) {
         return ListView(
+          controller: _scrollTracked,
           children: const [
             YmStateView(
               title: '还没有追帖',
@@ -362,10 +377,12 @@ class _ShelfPageState extends State<ShelfPage> {
         );
       }
       return ListView(
+        controller: _scrollTracked,
         children: const [YmStateView(title: '没有匹配的内容')],
       );
     }
     return ListView(
+      controller: _scrollTracked,
       padding: const EdgeInsets.only(bottom: 10),
       children: [
         YmCardList(
@@ -440,6 +457,7 @@ class _ShelfPageState extends State<ShelfPage> {
       // 一个合集都没有 → 引导态；有合集但被关键词筛没了 → 一句空结果。
       if (store.collections.isEmpty) {
         return ListView(
+          controller: _scrollCollection,
           children: [
             YmStateView(
               title: '还没有合集',
@@ -451,10 +469,12 @@ class _ShelfPageState extends State<ShelfPage> {
         );
       }
       return ListView(
+        controller: _scrollCollection,
         children: const [YmStateView(title: '没有匹配的内容')],
       );
     }
     return ListView(
+      controller: _scrollCollection,
       padding: const EdgeInsets.only(bottom: 10),
       children: [
         YmCardList(
@@ -596,6 +616,7 @@ class _ShelfPageState extends State<ShelfPage> {
 
         if (feed.items.isEmpty) {
           return ListView(
+            controller: _scrollOnline,
             children: const [
               YmStateView(
                 title: '还没有书签',
@@ -607,11 +628,13 @@ class _ShelfPageState extends State<ShelfPage> {
 
         if (shown.isEmpty) {
           return ListView(
+            controller: _scrollOnline,
             children: const [YmStateView(title: '没有匹配的内容')],
           );
         }
 
         return ListView(
+          controller: _scrollOnline,
           padding: const EdgeInsets.only(bottom: 10),
           children: [
             YmCardList(

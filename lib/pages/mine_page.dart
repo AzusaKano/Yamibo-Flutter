@@ -44,9 +44,14 @@ class _MinePageState extends State<MinePage> {
     YmSession.account.addListener(_onAccount);
   }
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
   @override
   void dispose() {
     YmSession.account.removeListener(_onAccount);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -87,6 +92,7 @@ class _MinePageState extends State<MinePage> {
             YmTopBar(title: '我的', subtitle: nameLine),
             Expanded(
               child: ListView(
+                controller: _scroll,
                 padding: const EdgeInsets.only(bottom: 16),
                 children: [
                   Container(

@@ -29,6 +29,16 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   bool _novel = true;
 
   static const _novelCats = <(String, String)>[
@@ -80,6 +90,7 @@ class _HomePageState extends State<HomePage> {
         ),
         Expanded(
           child: ListView(
+            controller: _scroll,
             padding: const EdgeInsets.only(bottom: 8),
             children: [
               Padding(

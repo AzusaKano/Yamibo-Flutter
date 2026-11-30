@@ -47,6 +47,7 @@
 !/test/reader_page_slider_test.dart
 !/test/reader_restore_test.dart
 !/test/reader_shell_test.dart
+!/test/scroll_rail_test.dart
 !/test/session_test.dart
 !/test/shelf_cover_test.dart
 !/test/sheet_motion_test.dart

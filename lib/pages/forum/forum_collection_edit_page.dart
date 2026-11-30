@@ -57,11 +57,16 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
     _initial = _signature();
   }
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
   @override
   void dispose() {
     for (final g in _groups) {
       g.dispose();
     }
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -385,6 +390,7 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
               ),
             Expanded(
               child: ReorderableListView.builder(
+                scrollController: _scroll,
                 buildDefaultDragHandles: false,
                 padding: const EdgeInsets.only(top: 14, bottom: 24),
                 itemCount: _groups.length,
@@ -514,6 +520,7 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
         borderRadius: BorderRadius.circular(YmRadius.box),
       ),
       child: ReorderableListView.builder(
+        scrollController: _scroll,
         buildDefaultDragHandles: false,
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),

@@ -60,6 +60,16 @@ class _ForumCheckSheetState extends State<_ForumCheckSheet> {
   /// 这一轮是否已经跑完（跑完才决定底部按钮与结论行）。
   bool _finished = false;
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -192,6 +202,7 @@ class _ForumCheckSheetState extends State<_ForumCheckSheet> {
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: screenH * 0.42),
               child: SingleChildScrollView(
+                controller: _scroll,
                 child: Column(
                   children: <Widget>[
                     for (final page in _pages) _row(c, page),

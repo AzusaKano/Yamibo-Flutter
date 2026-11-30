@@ -35,6 +35,16 @@ class OfflineDetailPage extends StatefulWidget {
 }
 
 class _OfflineDetailPageState extends State<OfflineDetailPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   bool _selecting = false;
   final Set<String> _sel = <String>{};
 
@@ -227,9 +237,13 @@ class _OfflineDetailPageState extends State<OfflineDetailPage> {
 
   Widget _body(YmColors c, List<YmCacheEntry> units, double safeBottom) {
     if (units.isEmpty) {
-      return ListView(children: const <Widget>[YmStateView(title: '还没有内容')]);
+      return ListView(
+        controller: _scroll,
+        children: const <Widget>[YmStateView(title: '还没有内容')],
+      );
     }
     return ListView(
+      controller: _scroll,
       // 顶栏线到第一条之间留 14（对齐首页 / 列表页的既有口径）
       padding: EdgeInsets.only(
         top: 14,

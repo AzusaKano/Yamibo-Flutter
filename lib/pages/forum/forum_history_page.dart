@@ -14,8 +14,23 @@ import '../routes.dart' show ymPush;
 ///
 /// 不主动请求站点，只读 ForumTrackStore 的本地记录。游客也能进。
 /// 清空只删未追帖记录，追帖及其进度保留。
-class ForumHistoryPage extends StatelessWidget {
+class ForumHistoryPage extends StatefulWidget {
   const ForumHistoryPage({super.key});
+
+  @override
+  State<ForumHistoryPage> createState() => _ForumHistoryPageState();
+}
+
+class _ForumHistoryPageState extends State<ForumHistoryPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   Future<void> _clear(BuildContext context) async {
     final ok = await showYmConfirm(
@@ -49,6 +64,7 @@ class ForumHistoryPage extends StatelessWidget {
               Expanded(
                 child: entries.isEmpty
                     ? ListView(
+                        controller: _scroll,
                         children: const [
                           YmStateView(
                             title: '还没有阅读记录',
@@ -57,6 +73,7 @@ class ForumHistoryPage extends StatelessWidget {
                         ],
                       )
                     : ListView(
+                        controller: _scroll,
                         padding: const EdgeInsets.only(bottom: 10),
                         children: [
                           YmCardList(

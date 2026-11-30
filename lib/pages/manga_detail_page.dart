@@ -58,6 +58,9 @@ class MangaDetailPage extends StatefulWidget {
 }
 
 class _MangaDetailPageState extends State<MangaDetailPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
   final ValueNotifier<String> _sub = ValueNotifier<String>('正在读取…');
 
   /// 是否还在用「书签带来的那个续读点」。
@@ -106,6 +109,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   void dispose() {
     YmLibrary.instance.removeListener(_onLibrary);
     _sub.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -238,6 +242,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                 });
                 return _Body(
                   detail: detail,
+                  scroll: _scroll,
                   // 数据没换成在线版本 ⇒ 收藏先不放行（令牌可能是旧的）
                   locked: !fresh,
                   resumeChaptId: _fromBookmark ? widget.resumeChaptId : '',
@@ -253,9 +258,18 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.detail, this.resumeChaptId = '', this.resumePage = 1, this.locked = false});
+  const _Body({
+    required this.detail,
+    required this.scroll,
+    this.resumeChaptId = '',
+    this.resumePage = 1,
+    this.locked = false,
+  });
 
   final YmMangaDetail detail;
+
+  /// 页面级滚动控制器由 State 持有：滚动条要能拖就得有位置可指。
+  final ScrollController scroll;
 
   /// 数据还不是在线版本（本机副本 / 刷新失败）：收藏先不放行。
   final bool locked;
@@ -287,6 +301,7 @@ class _Body extends StatelessWidget {
     final primaryLabel = point.has ? '继续阅读' : '开始阅读';
 
     return ListView(
+      controller: scroll,
       padding: const EdgeInsets.only(bottom: 10),
       children: [
         Container(

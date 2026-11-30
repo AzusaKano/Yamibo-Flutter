@@ -36,6 +36,16 @@ class MangaListPage extends StatefulWidget {
 }
 
 class _MangaListPageState extends State<MangaListPage> {
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   late final String _bucket = widget.initialBucket;
   String _sortKey = 'updated';
   bool _desc = true;
@@ -132,6 +142,7 @@ class _MangaListPageState extends State<MangaListPage> {
           ),
           Expanded(
             child: ListView(
+              controller: _scroll,
               padding: const EdgeInsets.only(bottom: 8),
               children: [
                 Padding(

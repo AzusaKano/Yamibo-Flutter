@@ -67,10 +67,20 @@ class _ForumBoardPageState extends State<ForumBoardPage> {
   /// 见 _load 的 catch）。阅读侧口径：错误分支只认码不猜内容。
   String? _errorCode;
 
+  /// 竖向滚动条要能拖，就得有位置可指：全局 [YmScrollBehavior] 对没有
+  /// controller 的滚动块不出条。
+  final ScrollController _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
     _load(1);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   /// 拼进 URL 的筛选参数。
@@ -209,7 +219,9 @@ class _ForumBoardPageState extends State<ForumBoardPage> {
           ),
           Expanded(
             child: _loginRequired && _threads.isEmpty
-                ? ListView(children: [
+                ? ListView(
+                    controller: _scroll,
+                    children: [
                     YmLoginRequired(
                       desc: '「${widget.name}」需要登录论坛后查看。',
                       onLogin: () async {
@@ -220,6 +232,7 @@ class _ForumBoardPageState extends State<ForumBoardPage> {
                     ),
                   ])
                 : ListView(
+                    controller: _scroll,
                     padding: const EdgeInsets.only(bottom: 8),
                     children: [
                       _buildSubBoards(),
