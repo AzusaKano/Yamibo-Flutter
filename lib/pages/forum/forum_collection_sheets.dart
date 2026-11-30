@@ -470,9 +470,9 @@ Future<String?> showCollectionNameSheet(
   );
 }
 
-/* ------------------------------ 加入合集 ------------------------------ */
+/* ------------------------------ 添加到合集 ------------------------------ */
 
-/// 帖子页「加入合集」拉起的选集弹层。
+/// 帖子页「添加到合集」拉起的选集弹层。
 ///
 /// 有合集时：点一行就加进去；底部一行「新建合集」走命名弹层，建完直接加入。
 /// 没有合集时只给命名 +「新建并加入」。
@@ -522,7 +522,7 @@ Future<void> showCollectionPickSheet(
     context,
     builder: (ctx) => _SheetBody(
       children: [
-        YmSheetHeader(title: '加入合集', subtitle: title),
+        YmSheetHeader(title: '添加到合集', subtitle: title),
         ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,

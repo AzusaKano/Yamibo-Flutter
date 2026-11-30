@@ -1072,8 +1072,7 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
           YmMenuSection(
             items: [
               YmMenuItemData(
-                label: '加入合集',
-                description: '新建合集，或追加到已有合集的末尾',
+                label: '添加到合集',
                 onTap: () => showCollectionPickSheet(
                   context,
                   tid: widget.tid,
