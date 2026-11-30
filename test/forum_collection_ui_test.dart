@@ -361,7 +361,7 @@ void main() {
     });
   });
 
-  testWidgets('批量改名弹层：点预设后预览跟着变', (tester) async {
+  testWidgets('批量重命名弹层：点预设后预览跟着变', (tester) async {
     await pumpPage(
       tester,
       Scaffold(
@@ -381,6 +381,7 @@ void main() {
     );
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
+    expect(find.text('批量重命名'), findsOneWidget);
     expect(find.text('第N话'), findsOneWidget);
 
     // 补零预设：开始数字填 01，预览要跟着补零，并且最多只列三行
@@ -403,7 +404,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('批量改名：递减把最大号给列表第一条', (tester) async {
+  testWidgets('批量重命名：递减把最大号给列表第一条', (tester) async {
     final store = ForumCollectionStore.instance;
     final c = store.createCollection(name: '甲');
     final g = store.byId(c.id)!.groups.first.id;
@@ -416,7 +417,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(YmMenuIconTrigger));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('批量改名'));
+    await tester.tap(find.text('批量重命名'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('第N话'));
@@ -444,21 +445,22 @@ void main() {
           builder: (ctx) => Center(
             child: TextButton(
               onPressed: () => showCollectionImportSheet(ctx),
-              child: const Text('导入'),
+              child: const Text('打开导入'),
             ),
           ),
         ),
       ),
     );
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('打开导入'));
     await tester.pumpAndSettle();
     expect(find.text('从文件选择'), findsOneWidget);
-    expect(find.text('从文件导入'), findsOneWidget);
+    // 标题与底部确认钮都是「导入」
+    expect(find.text('导入'), findsNWidgets(2));
 
     // 测试环境没有原生通道：选文件返回 null，面板不该关。
     await tester.tap(find.text('从文件选择'));
     await tester.pumpAndSettle();
-    expect(find.text('从文件导入'), findsOneWidget);
+    expect(find.text('导入'), findsNWidgets(2));
     await drain(tester);
   });
 
@@ -924,7 +926,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField).first, '532897');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('导入').last);
     await tester.pumpAndSettle();
 
     expect(find.text('导入完成'), findsOneWidget);
@@ -968,7 +970,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, _collectionJsonText());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('导入').last);
     await tester.pumpAndSettle();
 
     expect(find.text('导入完成'), findsOneWidget);
@@ -1012,7 +1014,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '123');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('导入').last);
     await tester.pumpAndSettle();
 
     expect(find.text('导入完成'), findsOneWidget);
@@ -1052,7 +1054,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '532897');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导入'));
+    await tester.tap(find.text('导入').last);
     await tester.pumpAndSettle();
 
     expect(find.text('这个帖子里没有找到合集数据。'), findsOneWidget);

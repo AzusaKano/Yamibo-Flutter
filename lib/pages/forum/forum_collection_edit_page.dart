@@ -148,20 +148,20 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
               onTap: _moveToGroup,
             ),
             YmMenuItemData(
-              label: '批量改名',
+              label: '批量重命名',
               description: selected == 0 ? '先选中条目' : '正则替换 + 自动编号',
               enabled: selected > 0,
               onTap: _batchRename,
             ),
             YmMenuItemData(
               label: '按序号排序 · 递增',
-              description: selected < 2 ? '先选中至少两条' : '只在选中范围内排',
+              description: selected < 2 ? '先选中至少两条' : null,
               enabled: selected >= 2,
               onTap: () => _sortSelectedByNumber(descending: false),
             ),
             YmMenuItemData(
               label: '按序号排序 · 递减',
-              description: selected < 2 ? '先选中至少两条' : '只在选中范围内排',
+              description: selected < 2 ? '先选中至少两条' : null,
               enabled: selected >= 2,
               onTap: () => _sortSelectedByNumber(descending: true),
             ),

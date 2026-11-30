@@ -384,7 +384,7 @@ class _ShelfPageState extends State<ShelfPage> {
 
   /* ------------------------------ 合集 tab ----------------------------- */
 
-  /// 合集页右上角 ＋：新建合集 / 从文件导入。
+  /// 合集页右上角 ＋：新建合集 / 导入。
   Future<void> _openCollectionAdd() async {
     if (_collectionAddOpen || !mounted) return;
     setState(() => _collectionAddOpen = true);
@@ -409,7 +409,7 @@ class _ShelfPageState extends State<ShelfPage> {
           items: [
             YmMenuItemData(label: '新建合集', onTap: _createCollection),
             YmMenuItemData(
-              label: '从文件导入',
+              label: '导入',
               onTap: () => showCollectionImportSheet(context),
             ),
           ],

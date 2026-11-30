@@ -107,8 +107,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
           children: [
             // 底部有「取消 / 应用」，头部不再挂关闭钮（重复出口）。
             YmSheetHeader(
-              title: '批量改名',
-              subtitle: '作用于已选的 $count 条，按列表顺序编号',
+              title: '批量重命名',
               showClose: false,
             ),
             Padding(
@@ -846,7 +845,7 @@ String _safeFileName(String name) {
 /// 导入面板里的哨兵：普通输入不会是这个串，用来区分「从帖子导入」这条路。
 const String _kImportFromPost = '\u0000import-from-post';
 
-/// 从文件导入：粘 JSON，或粘一堆帖子链接 / tid。
+/// 导入：粘 JSON，或粘一堆帖子链接 / tid。
 ///
 /// 判重只看名字（剥副本后缀后比较）：同名弹 T21 让用户确认「仍要新建副本」；
 /// 名字不同但内容一样 → 照常导入。**永远新建副本，绝不覆盖。**
@@ -874,8 +873,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
         children: [
           // 底部有「取消 / 导入」，头部不再挂关闭钮（重复出口）。
           YmSheetHeader(
-            title: '从文件导入',
-            subtitle: '选一个导出的 JSON，或直接粘帖子链接',
+            title: '导入',
             showClose: false,
           ),
           Padding(
@@ -963,7 +961,6 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
         children: [
           YmSheetHeader(
             title: '从帖子导入',
-            subtitle: '抓帖子首楼里的合集数据',
             showClose: false,
           ),
           ConstrainedBox(

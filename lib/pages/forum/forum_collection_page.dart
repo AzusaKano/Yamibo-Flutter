@@ -313,7 +313,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
         YmMenuSection(
           label: '$title · 第 ${index.toString().padLeft(2, '0')} 条',
           items: [
-            YmMenuItemData(label: '改条目名', onTap: () => _renameEntry(collection, entry, title)),
+            YmMenuItemData(label: '重命名', onTap: () => _renameEntry(collection, entry, title)),
             YmMenuItemData(
               label: '上移一位',
               enabled: _canNudge(collection, entry, -1),
@@ -381,7 +381,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   ) async {
     final name = await showCollectionNameSheet(
       context,
-      title: '改条目名',
+      title: '重命名',
       initial: entry.title.isEmpty ? current : entry.title,
       confirmText: '保存',
       hint: '条目名',
