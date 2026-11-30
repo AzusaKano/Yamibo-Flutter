@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../data/forum/forum_collection.dart';
 import '../../design/pressable.dart';
+import '../../design/theme.dart';
+import '../../design/tokens.dart';
 import '../../design/widgets/chip.dart';
 import '../../design/widgets/fields.dart';
 import '../../design/widgets/selection.dart' show YmTopBarAction;
@@ -35,6 +37,9 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
   /// 当前类型。空 = 未声明。
   String _kind = '';
 
+  /// 新条目加到分组最前还是末尾。
+  bool _newEntryAtFront = false;
+
   /// 「自定义」展开中。已有类型不在预设里时初始就是展开的（比如导入的「广播剧」）。
   bool _customOpen = false;
 
@@ -46,6 +51,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
     super.initState();
     final c = _collection;
     _kind = c?.kind.trim() ?? '';
+    _newEntryAtFront = c?.newEntryAtFront ?? false;
     _customOpen = _kind.isNotEmpty && !kCollectionKindPresets.contains(_kind);
     _name = TextEditingController(text: c?.name ?? '');
     _intro = TextEditingController(text: c?.intro ?? '');
@@ -65,7 +71,8 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
     if (c == null) return false;
     return _name.text.trim() != c.name ||
         _intro.text.trim() != c.intro ||
-        _kind != c.kind;
+        _kind != c.kind ||
+        _newEntryAtFront != c.newEntryAtFront;
   }
 
   /* ------------------------------ 类型 ------------------------------ */
@@ -101,6 +108,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
         name: _name.text,
         intro: _intro.text,
         kind: _kind,
+        newEntryAtFront: _newEntryAtFront,
       );
     }
     Navigator.of(context).pop();
@@ -110,7 +118,7 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
     final ok = await showYmConfirm(
       context,
       title: '放弃修改',
-      content: '这一页的名称、简介与类型都不会保存。',
+      content: '这一页的名称、简介、类型与新条目位置都不会保存。',
       confirmText: '放弃',
       danger: true,
     );
@@ -208,6 +216,38 @@ class _ForumCollectionInfoPageState extends State<ForumCollectionInfoPage> {
                                       setState(() => _kind = text.trim()),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                        YmField(
+                          label: '新条目位置',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final front in <bool>[false, true])
+                                    YmChip(
+                                      style: YmChipStyle.line,
+                                      pressKind: YmPressKind.solid,
+                                      label: front ? '分组最前' : '分组末尾',
+                                      active: _newEntryAtFront == front,
+                                      onTap: () =>
+                                          setState(() => _newEntryAtFront = front),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '更新和手动添加的新条目放这里。',
+                                style: TextStyle(
+                                  fontSize: YmFont.small12,
+                                  height: 1.5,
+                                  color: YmScope.of(context).colors.text3,
+                                ),
+                              ),
                             ],
                           ),
                         ),

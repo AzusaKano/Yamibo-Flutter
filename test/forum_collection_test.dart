@@ -636,6 +636,97 @@ void main() {
       ]);
       expect(sorted.map((e) => e.tid), <String>['c', 'd', 'a', 'b', 'e']);
     });
+
+    test('递减只反转有数字部分：沉底与同数兜底都不变', () {
+      final sorted = ymSortEntriesByNumber(
+        const <CollectionEntry>[
+          CollectionEntry(tid: 'a', title: '第3话'),
+          CollectionEntry(tid: 'b', title: '番外'),
+          CollectionEntry(tid: 'c', title: '第1话'),
+          CollectionEntry(tid: 'd', title: '第1话-2'),
+          CollectionEntry(tid: 'e', title: '作者贺图'),
+        ],
+        descending: true,
+      );
+      expect(sorted.map((e) => e.tid), <String>['a', 'c', 'd', 'b', 'e']);
+    });
+  });
+
+  group('新条目位置', () {
+    test('默认末尾；设成最前后本地往返还是最前', () async {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      expect(store.byId(c.id)!.newEntryAtFront, isFalse);
+
+      store.setInfo(
+        c.id,
+        name: '甲',
+        intro: '',
+        kind: '',
+        newEntryAtFront: true,
+      );
+      await ForumCollectionStore.saveNow();
+
+      ForumCollectionStore.resetForTest(file: saveFile);
+      await ForumCollectionStore.load();
+      expect(ForumCollectionStore.instance.byId(c.id)!.newEntryAtFront, isTrue);
+    });
+
+    test('addEntry 跟随设置：末尾 / 最前', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      store.addEntry(collectionId: c.id, tid: '1');
+      store.addEntry(collectionId: c.id, tid: '2');
+      expect(store.byId(c.id)!.flatEntries.map((e) => e.tid), <String>['1', '2']);
+
+      store.setInfo(c.id, name: '甲', intro: '', kind: '', newEntryAtFront: true);
+      store.addEntry(collectionId: c.id, tid: '3');
+      expect(
+        store.byId(c.id)!.flatEntries.map((e) => e.tid),
+        <String>['3', '1', '2'],
+      );
+    });
+
+    test('批量加最前整块插入，批内顺序不倒', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g = store.byId(c.id)!.groups.first.id;
+      store.addEntry(collectionId: c.id, tid: 'old');
+      store.setInfo(c.id, name: '甲', intro: '', kind: '', newEntryAtFront: true);
+
+      final added = store.addEntries(
+        collectionId: c.id,
+        groupId: g,
+        entries: const <CollectionEntry>[
+          CollectionEntry(tid: 'a', title: 'a'),
+          CollectionEntry(tid: 'b', title: 'b'),
+          CollectionEntry(tid: 'c', title: 'c'),
+          CollectionEntry(tid: 'old', title: '重复'),
+        ],
+      );
+      expect(added, 3);
+      expect(
+        store.byId(c.id)!.flatEntries.map((e) => e.tid),
+        <String>['a', 'b', 'c', 'old'],
+      );
+    });
+
+    test('moveEntry 不受追加位置影响：移动仍落目标组末尾', () {
+      final store = ForumCollectionStore.instance;
+      final c = store.createCollection(name: '甲');
+      final g1 = store.byId(c.id)!.groups.first.id;
+      final g2 = store.addGroup(c.id, '番外')!;
+      store.setInfo(c.id, name: '甲', intro: '', kind: '', newEntryAtFront: true);
+      store.addEntry(collectionId: c.id, tid: '1', groupId: g1);
+      store.addEntry(collectionId: c.id, tid: '2', groupId: g2);
+      store.addEntry(collectionId: c.id, tid: '3', groupId: g2);
+
+      store.moveEntry(collectionId: c.id, tid: '1', toGroupId: g2);
+      expect(
+        store.byId(c.id)!.groups.last.entries.map((e) => e.tid),
+        <String>['3', '2', '1'],
+      );
+    });
   });
 
   group('批量提交', () {

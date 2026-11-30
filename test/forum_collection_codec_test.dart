@@ -43,6 +43,7 @@ void main() {
       final json = _codec.encode(const Collection(id: 'c1', name: '甲'));
       expect(json['schema'], 'yamibo.collection/3');
       expect(json['kind'], '');
+      expect(json['newEntryAtFront'], isFalse, reason: 'false 也显式写，缺字段只表示旧格式');
       expect(json['updateRules'], isEmpty);
       expect(json.containsKey('lastCheckedAt'), isFalse);
       expect(json.containsKey('updateEnabled'), isFalse);
@@ -129,6 +130,16 @@ void main() {
       expect(c.updateRules.single.targetGroupId, c.groups.first.id);
     });
 
+    test('v3：新条目位置随导出往返', () {
+      final json = _v3Sample();
+      json['newEntryAtFront'] = true;
+      final c = _codec.decode(json);
+      expect(c.newEntryAtFront, isTrue);
+      final again = _codec.encode(c);
+      expect(again['newEntryAtFront'], isTrue);
+      expect(_codec.decode(again).newEntryAtFront, isTrue);
+    });
+
     test('v2：条目照读，规则与类型为空，且算旧格式', () {
       final c = _codec.decode(<String, Object?>{
         'schema': 'yamibo.collection/2',
@@ -145,6 +156,7 @@ void main() {
       expect(c.flatEntries.single.tid, '1');
       expect(c.updateRules, isEmpty);
       expect(c.kind, '');
+      expect(c.newEntryAtFront, isFalse, reason: '旧格式没有这个字段，按默认末尾');
       expect(YamiboCollectionCodec.legacyDecoded, isTrue,
           reason: 'v2 的规则是空的，用户会以为丢数据，要提示「格式比较旧」');
     });

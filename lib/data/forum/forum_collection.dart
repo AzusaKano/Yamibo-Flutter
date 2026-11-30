@@ -176,6 +176,7 @@ class Collection {
     this.updateRules = const <UpdateRule>[],
     this.lastCheckedAt = 0,
     this.kind = '',
+    this.newEntryAtFront = false,
   });
 
   /// 本地生成的身份，**不进导出文件**（导出物是内容不是身份）。
@@ -209,6 +210,10 @@ class Collection {
   /// 合集类型，自由文本（`小说` / `漫画` / `分享` …，空 = 未声明）。
   /// 叫 `kind` 不叫 tag：站内已有另一套「标签」，同名必然混淆。
   final String kind;
+
+  /// 新条目加到分组最前还是末尾（合集级设置，更新与手动添加共用）。
+  /// 随导出走：它是合集的摆放口径，不是本机状态。
+  final bool newEntryAtFront;
 
   /// 合集内全局顺序（跨组），序号即数组顺序。两位数字。
   List<CollectionEntry> get flatEntries =>
@@ -250,6 +255,7 @@ class Collection {
     List<UpdateRule>? updateRules,
     int? lastCheckedAt,
     String? kind,
+    bool? newEntryAtFront,
   }) =>
       Collection(
         id: id,
@@ -265,6 +271,7 @@ class Collection {
         updateRules: updateRules ?? this.updateRules,
         lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
         kind: kind ?? this.kind,
+        newEntryAtFront: newEntryAtFront ?? this.newEntryAtFront,
       );
 
   Map<String, Object?> toLocalJson() => <String, Object?>{
@@ -281,6 +288,7 @@ class Collection {
         'kind': kind,
         'updateRules': updateRules.map((r) => r.toLocalJson()).toList(),
         'lastCheckedAt': lastCheckedAt,
+        'newEntryAtFront': newEntryAtFront,
       };
 
   factory Collection.fromLocalJson(Map<String, Object?> json) => Collection(
@@ -304,6 +312,7 @@ class Collection {
         kind: (json['kind'] as String?) ?? '',
         updateRules: _rulesOf(json['updateRules']),
         lastCheckedAt: (json['lastCheckedAt'] as num?)?.toInt() ?? 0,
+        newEntryAtFront: (json['newEntryAtFront'] as bool?) ?? false,
       );
 }
 
@@ -428,6 +437,7 @@ class YamiboCollectionCodec implements CollectionCodec {
       'schema': kSchemaV3,
       'name': collection.name,
       'kind': collection.kind,
+      'newEntryAtFront': collection.newEntryAtFront,
       'intro': collection.intro,
       'coverTid': collection.coverTid.isNotEmpty
           ? collection.coverTid
@@ -507,6 +517,9 @@ class YamiboCollectionCodec implements CollectionCodec {
       kind: isV3 ? ((json['kind'] as String?) ?? '').trim() : '',
       updateRules:
           isV3 ? _importRulesOf(json['updateRules'], parsed) : const <UpdateRule>[],
+      // 出现位置只在 v3 有；旧格式按默认的「末尾」——不猜分享者的意图。
+      newEntryAtFront:
+          isV3 ? (json['newEntryAtFront'] as bool?) ?? false : false,
     );
     // 「格式比较旧」的提示按 v3 判：v2 导进来规则是空的，用户会以为是丢数据了，
     // 所以也要告诉他这是旧格式而不是丢。
@@ -901,6 +914,7 @@ class ForumCollectionStore extends ChangeNotifier {
       createdAt: now,
       updatedAt: now,
       kind: source.kind,
+      newEntryAtFront: source.newEntryAtFront,
       updateRules: <UpdateRule>[
         for (final r in source.updateRules)
           UpdateRule(
@@ -942,19 +956,21 @@ class ForumCollectionStore extends ChangeNotifier {
   void setKind(String collectionId, String kind) =>
       _replace(collectionId, (c) => c.copyWith(kind: kind.trim()));
 
-  /// 名称 / 简介 / 类型一次写回（修改信息页用）。
+  /// 名称 / 简介 / 类型 / 新条目位置一次写回（修改信息页用）。
   ///
-  /// 只写一遍：一次通知、一次落盘，三样里只有改动过的会变。
+  /// 只写一遍：一次通知、一次落盘，四样里只有改动过的会变。
   void setInfo(
     String collectionId, {
     required String name,
     required String intro,
     required String kind,
+    bool? newEntryAtFront,
   }) =>
       _replace(collectionId, (c) => c.copyWith(
             name: name.trim(),
             intro: intro.trim(),
             kind: kind.trim(),
+            newEntryAtFront: newEntryAtFront,
           ));
 
   /// 记一次「检查成功完成」。
@@ -1027,19 +1043,45 @@ class ForumCollectionStore extends ChangeNotifier {
 
   /// 加入条目。返回 false 表示已经在这个合集里（调用方给 toast，不静默）。
   ///
-  /// [groupId] 为空时进第一个组。
+  /// [groupId] 为空时进第一个组。落组末尾还是最前由合集自己的
+  /// [Collection.newEntryAtFront] 决定，调用方不需要也不应该传位置。
   bool addEntry({
     required String collectionId,
     required String tid,
     String title = '',
     String? groupId,
-  }) {
-    if (tid.isEmpty) return false;
-    final collection = byId(collectionId);
-    if (collection == null) return false;
-    if (collection.entryOf(tid) != null) return false;
+  }) =>
+      addEntries(
+        collectionId: collectionId,
+        entries: <CollectionEntry>[
+          CollectionEntry(tid: tid, title: title.trim()),
+        ],
+        groupId: groupId,
+      ) ==
+      1;
 
-    var added = false;
+  /// 批量加入：整块插入目标组（最前 / 末尾按合集设置），**保持传入顺序**。
+  ///
+  /// 逐条 [addEntry] 在「最前」时会把批内顺序倒过来，所以批量路径必须走这里。
+  /// 返回实际加入条数（已在合集中的、批内重复的跳过）。
+  int addEntries({
+    required String collectionId,
+    required List<CollectionEntry> entries,
+    String? groupId,
+  }) {
+    if (entries.isEmpty) return 0;
+    final collection = byId(collectionId);
+    if (collection == null) return 0;
+
+    final seen = <String>{for (final e in collection.flatEntries) e.tid};
+    final accepted = <CollectionEntry>[];
+    for (final e in entries) {
+      if (e.tid.isEmpty) continue;
+      if (!seen.add(e.tid)) continue;
+      accepted.add(CollectionEntry(tid: e.tid, title: e.title.trim()));
+    }
+    if (accepted.isEmpty) return 0;
+
     _replace(collectionId, (c) {
       final groups = <CollectionGroup>[...c.groups];
       var target = groups.indexWhere((g) => g.id == groupId);
@@ -1049,17 +1091,16 @@ class ForumCollectionStore extends ChangeNotifier {
         }
         target = 0;
       }
-      final entry = CollectionEntry(tid: tid, title: title.trim());
+      final old = groups[target].entries;
       groups[target] = groups[target].copyWith(
-        entries: <CollectionEntry>[...groups[target].entries, entry],
+        entries: c.newEntryAtFront
+            ? <CollectionEntry>[...accepted, ...old]
+            : <CollectionEntry>[...old, ...accepted],
       );
-      added = true;
       return c.copyWith(groups: groups);
     });
-    if (added) {
-      _invalid[collectionId]?.remove(tid); // 失效判定可能因此过期，界面会重判
-    }
-    return added;
+    _invalid[collectionId]?.removeAll(accepted.map((e) => e.tid));
+    return accepted.length;
   }
 
   /// 改条目显示名。传空串 = 回到「跟着帖子标题走」。

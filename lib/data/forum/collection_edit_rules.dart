@@ -187,10 +187,14 @@ int? ymNameNumber(String name) {
   return null;
 }
 
-/// 按名字里的首个整数升序重排；解析不出数字的排末尾，**保持它们原有的相对次序**。
+/// 按名字里的首个整数重排；解析不出数字的排末尾，**保持它们原有的相对次序**。
 ///
+/// [descending] 只反转有数字部分的比较：无数字的照样沉底，数值相同仍按原下标兜底。
 /// 只在调用方给的这一批里排（选中范围），不碰其他条目。
-List<CollectionEntry> ymSortEntriesByNumber(List<CollectionEntry> entries) {
+List<CollectionEntry> ymSortEntriesByNumber(
+  List<CollectionEntry> entries, {
+  bool descending = false,
+}) {
   final indexed = <(int, int, CollectionEntry)>[];
   final tail = <CollectionEntry>[];
   for (var i = 0; i < entries.length; i++) {
@@ -204,7 +208,8 @@ List<CollectionEntry> ymSortEntriesByNumber(List<CollectionEntry> entries) {
   }
   // 数值相同按原顺序（Dart 的 sort 不稳定，用原下标兜底，结果才可复现）。
   indexed.sort((a, b) {
-    final byNumber = a.$1.compareTo(b.$1);
+    final byNumber =
+        descending ? b.$1.compareTo(a.$1) : a.$1.compareTo(b.$1);
     return byNumber != 0 ? byNumber : a.$2.compareTo(b.$2);
   });
   return <CollectionEntry>[for (final p in indexed) p.$3, ...tail];

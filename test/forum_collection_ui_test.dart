@@ -263,6 +263,35 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('批量编辑：递增 / 递减两行，递减只反有数字的、沉底不动', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g = store.byId(c.id)!.groups.first.id;
+    store.addEntry(collectionId: c.id, tid: '1', title: '第1话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: '3', title: '第3话', groupId: g);
+    store.addEntry(collectionId: c.id, tid: 'x', title: '番外', groupId: g);
+
+    await pumpPage(tester, ForumCollectionEditPage(collectionId: c.id));
+    await tester.tap(find.bySemanticsLabel('全选分组「未分组」'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 3 条'), findsOneWidget);
+
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    expect(find.text('按序号排序 · 递增'), findsOneWidget);
+    expect(find.text('按序号排序 · 递减'), findsOneWidget);
+
+    await tester.tap(find.text('按序号排序 · 递减'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(
+      store.byId(c.id)!.flatEntries.map((e) => e.tid),
+      <String>['3', '1', 'x'],
+    );
+    await drain(tester);
+  });
+
   testWidgets('内页：选择条目后底部条出现，移出仅动结构', (tester) async {
     final store = ForumCollectionStore.instance;
     final tracks = ForumTrackStore.instance;
@@ -442,6 +471,35 @@ void main() {
     expect(after.intro, '一句说明');
     expect(after.kind, '漫画');
     expect(find.text('打开修改信息'), findsOneWidget, reason: '保存后回到上一页');
+    await drain(tester);
+  });
+
+  testWidgets('修改信息页：新条目位置写入，放弃修改也不落', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    await pumpInfoPage(tester, c.id);
+
+    expect(find.text('新条目位置'), findsOneWidget);
+    expect(find.text('分组末尾'), findsOneWidget);
+    expect(find.text('分组最前'), findsOneWidget);
+
+    await tester.tap(find.text('分组最前'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.newEntryAtFront, isTrue);
+
+    // 再进：改回末尾但放弃，store 不变
+    await tester.tap(find.text('打开修改信息'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分组末尾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(YmBackButton));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('新条目位置都不会保存'), findsOneWidget);
+    await tester.tap(find.text('放弃'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.newEntryAtFront, isTrue);
     await drain(tester);
   });
 

@@ -180,20 +180,27 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
 
 /// 把勾中的候选落进分组，返回**实际**加入的条数（已在合集中的跳过）。
 ///
-/// 一律追加到目标组末尾：不重排、不改序号规则、不动封面。
+/// 落组最前还是末尾由合集自己的 `newEntryAtFront` 决定；同一目标组的候选
+/// **整块一次插入**，批内顺序与候选顺序一致（逐条 insert(0) 会倒序）。
+/// 不重排、不改序号规则、不动封面。
 int applyUpdateCandidates(
   String collectionId,
   List<CollectionUpdateCandidate> picked,
 ) {
-  var added = 0;
+  // 按目标组归堆，保留候选顺序；组间顺序按首次出现。
+  final byGroup = <String?, List<CollectionEntry>>{};
   for (final candidate in picked) {
-    final ok = ForumCollectionStore.instance.addEntry(
+    byGroup.putIfAbsent(candidate.targetGroupId, () => <CollectionEntry>[]).add(
+          CollectionEntry(tid: candidate.tid, title: candidate.title),
+        );
+  }
+  var added = 0;
+  for (final group in byGroup.entries) {
+    added += ForumCollectionStore.instance.addEntries(
       collectionId: collectionId,
-      tid: candidate.tid,
-      title: candidate.title,
-      groupId: candidate.targetGroupId,
+      entries: group.value,
+      groupId: group.key,
     );
-    if (ok) added++;
   }
   return added;
 }

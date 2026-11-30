@@ -154,10 +154,16 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
               onTap: _batchRename,
             ),
             YmMenuItemData(
-              label: '按名称序号排序',
+              label: '按序号排序 · 递增',
               description: selected < 2 ? '先选中至少两条' : '只在选中范围内排',
               enabled: selected >= 2,
-              onTap: _sortSelectedByNumber,
+              onTap: () => _sortSelectedByNumber(descending: false),
+            ),
+            YmMenuItemData(
+              label: '按序号排序 · 递减',
+              description: selected < 2 ? '先选中至少两条' : '只在选中范围内排',
+              enabled: selected >= 2,
+              onTap: () => _sortSelectedByNumber(descending: true),
             ),
           ],
         ),
@@ -255,7 +261,7 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
 
   /// 只排选中项：每组内被选中的那几条按名字里的数字重排，
   /// 回填到它们原本占的位置上，未选中的条目原地不动，名字一个字不改。
-  void _sortSelectedByNumber() {
+  void _sortSelectedByNumber({required bool descending}) {
     setState(() {
       for (final g in _groups) {
         final slots = <int>[];
@@ -267,7 +273,7 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
         final order = ymSortEntriesByNumber(<CollectionEntry>[
           for (final e in picked)
             CollectionEntry(tid: e.tid, title: _effectiveName(e)),
-        ]);
+        ], descending: descending);
         for (var k = 0; k < slots.length; k++) {
           g.entries[slots[k]] =
               picked.firstWhere((e) => e.tid == order[k].tid);
