@@ -13,6 +13,13 @@ import 'package:flutter/material.dart';
 ///
 /// 内缩值（crossAxisMargin）由 `CupertinoScrollbar` 自己定死 3，
 /// 不能传参：贴死右边缘会被 Android 手势导航的返回手势抢，3 正好也留了这截。
+///
+/// ⚠ `CupertinoScrollbar` 会拿 `MediaQuery.paddingOf` 把条的上下一并内缩
+/// （它默认服务「列表顶到屏幕边」那种全幅页）。本工程每个列表都在顶栏 / 底栏
+/// 里面、位置已经让过系统栏了，再让一次的结果就是：**列表在顶部时，条的起点
+/// 比列表顶还低一个状态栏高度**（2026-11-30 真机反馈）。所以给条单独喂一份
+/// 去掉上下系统内边距的 MediaQuery，再把内容原来的 MediaQuery 原样套回去
+/// ——条从列表真正的顶开始，内容那边的安全区一个也没动。
 class YmScrollBehavior extends MaterialScrollBehavior {
   const YmScrollBehavior();
 
@@ -25,12 +32,18 @@ class YmScrollBehavior extends MaterialScrollBehavior {
     if (axisDirectionToAxis(details.direction) == Axis.horizontal) return child;
     final controller = details.controller;
     if (controller == null) return child;
-    return CupertinoScrollbar(
+    final mq = MediaQuery.maybeOf(context);
+    final bar = CupertinoScrollbar(
       controller: controller,
       thickness: 3,
       radius: const Radius.circular(2),
       mainAxisMargin: 2,
-      child: child,
+      child: mq == null ? child : MediaQuery(data: mq, child: child),
+    );
+    if (mq == null) return bar;
+    return MediaQuery(
+      data: mq.removePadding(removeTop: true, removeBottom: true),
+      child: bar,
     );
   }
 }

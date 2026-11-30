@@ -99,6 +99,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('条不吃系统栏留白：条拿到的 MediaQuery 上下已清零，内容那份不变', (tester) async {
+    // CupertinoScrollbar 会按 MediaQuery.paddingOf 把上下再让一次；本工程的列表
+    // 已经在顶栏 / 底栏里面，再让就会「列表在顶部、条却从状态栏下面开始」
+    // （2026-11-30 真机反馈）。这里钉的就是那份单独的 MediaQuery。
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    const sysPad = EdgeInsets.only(top: 30, bottom: 20);
+
+    final colors = ymPalette(YmThemeId.yamibo, Brightness.light);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(padding: sysPad),
+        child: MaterialApp(
+          theme: buildYmTheme(colors, Brightness.light),
+          scrollBehavior: const YmScrollBehavior(),
+          builder: (context, child) => YmScope(
+            colors: colors,
+            themeId: YmThemeId.yamibo,
+            onThemeChanged: (_) {},
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: Scaffold(body: ListView(controller: scroll, children: rows(40))),
+        ),
+      ),
+    );
+
+    final bar = find.byType(CupertinoScrollbar);
+    expect(bar, findsOneWidget);
+    final barQuery = tester.widget<MediaQuery>(
+      find.ancestor(of: bar, matching: find.byType(MediaQuery)).first,
+    );
+    expect(barQuery.data.padding.top, 0, reason: '条不该再让状态栏');
+    expect(barQuery.data.padding.bottom, 0, reason: '条不该再让导航栏');
+
+    final contentQuery = tester.widget<MediaQuery>(
+      find.ancestor(of: find.byType(ListView), matching: find.byType(MediaQuery)).first,
+    );
+    expect(contentQuery.data.padding, sysPad, reason: '内容那份安全区原样保留');
+  });
+
   testWidgets('弹层内竖向列表：全局 behavior 对 overlay 路由同样生效', (tester) async {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
