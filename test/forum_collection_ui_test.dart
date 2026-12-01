@@ -13,6 +13,7 @@ import 'package:yamibo_flutter/data/forum/forum_http.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_update.dart';
+import 'package:yamibo_flutter/data/forum/forum_external_source.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
@@ -937,6 +938,60 @@ void main() {
     expect(store.collections.length, 1);
     expect(store.collections.single.updateSourceTid, '532897');
     expect(store.collections.single.name, '分享的合集');
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    await drain(tester);
+  });
+
+  testWidgets('从帖子导入：站外链接走站外抓取，更新源存原 URL', (tester) async {
+    final sourceHtml = _postHtmlFixture();
+    var forumHits = 0;
+    ForumHttp.debugHandler = (url) async {
+      forumHits++;
+      return ForumRawResponse(status: 200, body: '');
+    };
+    final requested = <String>[];
+    debugExternalSourceHandler = (url) async {
+      requested.add(url);
+      return sourceHtml;
+    };
+    addTearDown(() {
+      debugExternalSourceHandler = null;
+      ForumHttp.debugHandler = (url) async =>
+          ForumRawResponse(status: 200, body: '');
+    });
+    const url = 'http://192.168.31.253:8000/thread.html';
+
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionImportSheet(ctx),
+              child: const Text('打开导入'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开导入'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('从帖子导入'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, url);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(requested, <String>[url], reason: '绝对链接走站外抓取');
+    expect(forumHits, 0, reason: '不该去碰论坛帖子接口');
+    final store = ForumCollectionStore.instance;
+    expect(store.collections.length, 1);
+    expect(store.collections.single.updateSourceTid, url,
+        reason: '更新源原样存 URL，检查更新时按同一判据分流');
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
     await drain(tester);

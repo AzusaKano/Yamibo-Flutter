@@ -11,6 +11,8 @@ import '../../data/forum/forum_collection.dart';
 import '../../data/forum/forum_collection_probe.dart';
 import '../../data/forum/forum_collection_source.dart';
 import '../../data/forum/forum_collection_update.dart';
+import '../../data/forum/forum_external_source.dart'
+    show fetchExternalSourceHtml, isExternalSourceUrl;
 import '../../data/native_bridge.dart';
 import '../../design/theme.dart';
 import '../../design/text_scale.dart';
@@ -997,20 +999,31 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
   );
   if (input == null || input.isEmpty || !context.mounted) return;
 
-  final ref = const YamiboTidResolver().resolve(input);
-  if (ref == null) {
-    await showYmAlert(
-      context,
-      title: '导入失败',
-      content: '认不出帖子链接或 tid。',
-    );
-    return;
+  // 站外地址（分享页不一定在论坛里）不走论坛单车道，直接抓页面；
+  // 更新源原样存 URL，「检查更新」按同一判据分流，两边口径一致。
+  final external = isExternalSourceUrl(input);
+  final String source;
+  if (external) {
+    source = input.trim();
+  } else {
+    final ref = const YamiboTidResolver().resolve(input);
+    if (ref == null) {
+      await showYmAlert(
+        context,
+        title: '导入失败',
+        content: '认不出帖子链接或 tid。',
+      );
+      return;
+    }
+    source = ref.tid;
   }
 
   showYmToast(context, '正在读取帖子…');
   String html;
   try {
-    html = await fetchForumThreadHtml(ref.tid);
+    html = external
+        ? await fetchExternalSourceHtml(source)
+        : await fetchForumThreadHtml(source);
   } catch (_) {
     if (!context.mounted) return;
     await showYmAlert(
@@ -1031,7 +1044,7 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
     );
     return;
   }
-  await importDecodedCollection(context, decoded, sourceTid: ref.tid);
+  await importDecodedCollection(context, decoded, sourceTid: source);
 }
 
 /// 导入的公共尾巴（书架弹层与帖子页菜单共用）：判重确认 → 建副本 →

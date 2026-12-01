@@ -364,6 +364,36 @@ void main() {
       expect(result.errorCode, isNull);
     });
 
+    test('源是绝对链接：走站外抓取，不碰论坛帖子接口', () async {
+      final forum = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final external = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{}),
+        sourceHtmlFetcher: forum.fetch,
+        externalHtmlFetcher: external.fetch,
+      );
+      const url = 'http://192.168.31.253:8000/thread.html';
+      final result = await checker.check(_collection(sourceTid: url));
+
+      expect(forum.fetched, isEmpty, reason: '绝对链接不该走论坛接口');
+      expect(external.fetched, <String>[url]);
+      expect(result.candidates.map((e) => e.tid), <String>['2', '3']);
+      expect(result.errorCode, isNull);
+    });
+
+    test('tid 形态仍走论坛接口（不误判成站外）', () async {
+      final forum = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final external = _FakeSource(html: _threadFromJson(_upstreamJson()));
+      final checker = ForumCollectionUpdateChecker(
+        searcher: _FakeSearcher(<String, List<ForumSearchItem>?>{}),
+        sourceHtmlFetcher: forum.fetch,
+        externalHtmlFetcher: external.fetch,
+      );
+      await checker.check(_collection(sourceTid: '532897'));
+      expect(forum.fetched, <String>['532897']);
+      expect(external.fetched, isEmpty);
+    });
+
     test('仅规则：不抓源', () async {
       final source = _FakeSource();
       final searcher = _FakeSearcher(<String, List<ForumSearchItem>?>{

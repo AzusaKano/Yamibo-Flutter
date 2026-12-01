@@ -20,6 +20,7 @@ import '../http.dart' show YmHttpError;
 import 'forum_api.dart' show fetchForumThreadHtml;
 import 'forum_collection.dart';
 import 'forum_collection_source.dart';
+import 'forum_external_source.dart';
 import 'forum_models.dart';
 import 'forum_search.dart';
 
@@ -118,13 +119,24 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
   ForumCollectionUpdateChecker({
     CollectionUpdateSearcher? searcher,
     Future<String> Function(String tid)? sourceHtmlFetcher,
+    Future<String> Function(String url)? externalHtmlFetcher,
   })  : _searcher = searcher ?? ForumSearchSearcher(),
-        _sourceHtmlFetcher = sourceHtmlFetcher ?? fetchForumThreadHtml;
+        _sourceHtmlFetcher = sourceHtmlFetcher ?? fetchForumThreadHtml,
+        _externalHtmlFetcher =
+            externalHtmlFetcher ?? fetchExternalSourceHtml;
 
   final CollectionUpdateSearcher _searcher;
 
-  /// 更新源帖子原文。测试喂假 HTML，生产就是普通 GET（不叠搜索冷却）。
+  /// 更新源原文。论坛 tid 走 [fetchForumThreadHtml]（登录态 + 单车道），
+  /// `http(s)://` 开头的走 [fetchExternalSourceHtml]（无登录态，也不节流）。
+  /// 测试直接喂假 HTML。
   final Future<String> Function(String tid) _sourceHtmlFetcher;
+  final Future<String> Function(String url) _externalHtmlFetcher;
+
+  /// 按源的形态选抓取路径：绝对链接走站外，其余当论坛 tid。
+  Future<String> _fetchSource(String source) => isExternalSourceUrl(source)
+      ? _externalHtmlFetcher(source)
+      : _sourceHtmlFetcher(source);
 
   @override
   Future<CollectionUpdateResult> check(
@@ -156,7 +168,7 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
       done++;
       onProgress?.call(done, total);
       try {
-        final html = await _sourceHtmlFetcher(sourceTid);
+        final html = await _fetchSource(sourceTid);
         final jsonText = extractCollectionJson(html);
         if (jsonText == null) throw const _SourceMissing();
         final fingerprint = sourceJsonFingerprint(jsonText);

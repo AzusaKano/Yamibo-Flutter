@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../data/forum/forum_collection.dart';
+import '../../data/forum/forum_external_source.dart' show isExternalSourceUrl;
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/button.dart';
@@ -100,10 +101,18 @@ class _ForumCollectionUpdateRulesPageState
         for (final draft in _drafts) ?draft.toRule(),
       ];
 
-  /// 输入框里的更新源收敛成 tid：空 = 退订；认不出 = null（保存时提示）。
+  /// 输入框里的更新源收敛成「源标识」：空 = 退订；认不出 = null（保存时提示）。
+  ///
+  /// 两种形态并存：论坛链接 / tid 收敛成纯 tid；`http(s)://` 开头的原样保留
+  /// ——站外页面没有 tid，靠绝对链接定位（抓取侧按形态分流）。
   String? get _resolvedSource {
     final raw = _source.text.trim();
     if (raw.isEmpty) return '';
+    if (isExternalSourceUrl(raw)) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null || uri.host.isEmpty) return null;
+      return raw;
+    }
     return const YamiboTidResolver().resolve(raw)?.tid;
   }
 
