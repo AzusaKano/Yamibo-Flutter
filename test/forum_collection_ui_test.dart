@@ -8,7 +8,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yamibo_flutter/data/app_state.dart';
-import 'package:yamibo_flutter/data/collection_prefs.dart';
 import 'package:yamibo_flutter/data/forum/forum_http.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection.dart';
 import 'package:yamibo_flutter/data/forum/forum_collection_cover.dart';
@@ -42,13 +41,11 @@ void main() {
     rootTab.value = 0;
     ForumCollectionStore.resetForTest();
     ForumTrackStore.resetForTest();
-    YmCollectionPrefs.resetForTest();
   });
 
   tearDown(() {
     ForumCollectionStore.resetForTest();
     ForumTrackStore.resetForTest();
-    YmCollectionPrefs.resetForTest();
   });
 
   Future<void> pumpPage(WidgetTester tester, Widget page) async {
@@ -77,37 +74,19 @@ void main() {
   Future<void> drain(WidgetTester tester) async {
     ForumCollectionStore.resetForTest();
     ForumTrackStore.resetForTest();
-    YmCollectionPrefs.resetForTest();
     await tester.pump();
   }
 
-  testWidgets('开关关：书架只有三枚胶囊；打开后出现「合集」；关掉数据仍在', (tester) async {
+  testWidgets('书架四枚胶囊常驻，「合集」不再随开关出现', (tester) async {
     await pumpPage(tester, const ShelfPage());
     expect(find.text('本地'), findsOneWidget);
     expect(find.text('在线（书签）'), findsOneWidget);
     expect(find.text('追帖'), findsOneWidget);
-    expect(find.text('合集'), findsNothing);
-
-    YmCollectionPrefs.instance.setEnabled(true);
-    await tester.pumpAndSettle();
     expect(find.text('合集'), findsOneWidget);
-
-    // 关掉入口但数据不删
-    ForumCollectionStore.instance.createCollection(name: '甲');
-    YmCollectionPrefs.instance.setEnabled(false);
-    await tester.pumpAndSettle();
-    expect(find.text('合集'), findsNothing);
-    expect(ForumCollectionStore.instance.collections.length, 1);
-
-    YmCollectionPrefs.instance.setEnabled(true);
-    await tester.pumpAndSettle();
-    expect(find.text('合集'), findsOneWidget);
-    expect(ForumCollectionStore.instance.collections.length, 1);
     await drain(tester);
   });
 
   testWidgets('合集列表：新建合集后出现一行，副行是「空合集」', (tester) async {
-    YmCollectionPrefs.instance.setEnabled(true);
     ForumCollectionStore.instance.createCollection(name: '若能成为你');
     await pumpPage(tester, const ShelfPage());
 
@@ -197,7 +176,6 @@ void main() {
   });
 
   testWidgets('合集 tab 的搜索按合集名与简介筛，副行报「找到 N 个」', (tester) async {
-    YmCollectionPrefs.instance.setEnabled(true);
     final store = ForumCollectionStore.instance;
     store.createCollection(name: '若能成为你');
     store.createCollection(name: '短篇集 · ろここ');
@@ -1121,7 +1099,6 @@ void main() {
 
   testWidgets('帖子页菜单：首楼有分享 JSON 时出现「导入合集」，点按导入并登记源',
       (tester) async {
-    YmCollectionPrefs.instance.setEnabled(true);
     var hits = 0;
     ForumHttp.debugHandler = (url) async {
       hits++;
@@ -1153,7 +1130,6 @@ void main() {
   });
 
   testWidgets('帖子页菜单：首楼没有分享 JSON 时不出现导入项', (tester) async {
-    YmCollectionPrefs.instance.setEnabled(true);
     var hits = 0;
     ForumHttp.debugHandler = (url) async {
       hits++;
@@ -1175,7 +1151,6 @@ void main() {
   });
 
   testWidgets('帖子页第 2 页：不展示导入项，也不为探测发请求', (tester) async {
-    YmCollectionPrefs.instance.setEnabled(true);
     var hits = 0;
     ForumHttp.debugHandler = (url) async {
       hits++;

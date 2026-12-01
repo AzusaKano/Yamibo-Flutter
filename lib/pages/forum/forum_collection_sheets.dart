@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../data/collection_prefs.dart';
 import '../../data/forum/collection_edit_rules.dart';
 import '../../data/forum/forum_api.dart' show fetchForumThreadHtml;
 import '../../data/forum/forum_collection.dart';
@@ -1173,9 +1172,6 @@ Future<String> ymReadClipboardText() async {
     return '';
   }
 }
-
-/// 开关当前状态（供书架 / 帖子页判断入口是否出现）。
-bool get ymCollectionEnabled => YmCollectionPrefs.instance.enabled;
 
 /* ------------------------------ 弹层长列表 ------------------------------ */
 

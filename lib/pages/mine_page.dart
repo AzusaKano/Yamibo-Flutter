@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../data/app_state.dart';
 import '../data/cache/ym_cache_store.dart';
-import '../data/collection_prefs.dart';
 import '../data/library.dart';
 import '../data/session.dart';
 import '../design/theme.dart';
@@ -166,19 +165,6 @@ class _MinePageState extends State<MinePage> {
                             ? null
                             : '${offline.length} 本 · ${ymBytes(offline.fold<int>(0, (sum, w) => sum + w.bytes))}',
                         onTap: () => ymPush(context, const OfflinePage()),
-                      ),
-                      // 合集（实验）：关掉只隐藏入口，数据仍在
-                      AnimatedBuilder(
-                        animation: YmCollectionPrefs.instance,
-                        builder: (context, _) => YmActionRow(
-                          title: '合集（实验）',
-                          value: YmCollectionPrefs.instance.enabled
-                              ? '已开启'
-                              : '已关闭',
-                          onTap: () => YmCollectionPrefs.instance.setEnabled(
-                            !YmCollectionPrefs.instance.enabled,
-                          ),
-                        ),
                       ),
                       YmActionRow(
                         title: '清除阅读记录',

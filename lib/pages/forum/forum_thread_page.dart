@@ -4,7 +4,6 @@ import 'dart:math' show max;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 
-import '../../data/collection_prefs.dart';
 import '../../data/forum/forum_api.dart';
 import '../../data/forum/forum_auth.dart';
 import '../../data/forum/forum_collection.dart' show Collection;
@@ -1057,9 +1056,7 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
     }
     // 分享帖检测：只在第 1 页、加载时认出了合集才有这一行。
     // 第 2 页及以后不探测、也不为它发请求（JSON 约定在首楼）。
-    final importable = YmCollectionPrefs.instance.enabled && _currentPage == 1
-        ? _firstPageSource
-        : null;
+    final importable = _currentPage == 1 ? _firstPageSource : null;
     await showYmMenu(
       context,
       placement: YmMenuPlacement(
@@ -1068,32 +1065,31 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
         origin: YmMenuOrigin.topRight,
       ),
       sections: [
-        if (YmCollectionPrefs.instance.enabled)
-          YmMenuSection(
-            items: [
+        YmMenuSection(
+          items: [
+            YmMenuItemData(
+              label: '添加到合集',
+              onTap: () => showCollectionPickSheet(
+                context,
+                tid: widget.tid,
+                title: _title,
+              ),
+            ),
+            // 分享帖就地导入：入口随内容出现，不常驻。
+            if (importable != null)
               YmMenuItemData(
-                label: '添加到合集',
-                onTap: () => showCollectionPickSheet(
+                label: importable.name.trim().isEmpty
+                    ? '导入合集'
+                    : '导入合集「${importable.name.trim()}」',
+                onTap: () => importDecodedCollection(
                   context,
-                  tid: widget.tid,
-                  title: _title,
+                  importable,
+                  sourceTid: widget.tid,
                 ),
               ),
-              // 分享帖就地导入：入口随内容出现，不常驻。
-              if (importable != null)
-                YmMenuItemData(
-                  label: importable.name.trim().isEmpty
-                      ? '导入合集'
-                      : '导入合集「${importable.name.trim()}」',
-                  onTap: () => importDecodedCollection(
-                    context,
-                    importable,
-                    sourceTid: widget.tid,
-                  ),
-                ),
-            ],
-            separatorAfter: true,
-          ),
+          ],
+          separatorAfter: true,
+        ),
         YmMenuSection(
           items: [
             // 只看楼主：客户端筛选，checked 表示开启态（与站方「看全部」同一语义）

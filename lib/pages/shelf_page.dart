@@ -4,7 +4,6 @@ import '../data/api.dart';
 import '../data/app_state.dart';
 import '../data/cache/ym_cache_store.dart' show YmCache;
 import '../data/cn.dart';
-import '../data/collection_prefs.dart';
 import '../data/forum/forum_collection.dart';
 import '../data/forum/forum_track.dart';
 import '../data/http.dart';
@@ -108,13 +107,11 @@ class _ShelfPageState extends State<ShelfPage> {
   void initState() {
     super.initState();
     rootTab.addListener(_onRootTabChanged);
-    YmCollectionPrefs.instance.addListener(_onCollectionPrefsChanged);
   }
 
   @override
   void dispose() {
     rootTab.removeListener(_onRootTabChanged);
-    YmCollectionPrefs.instance.removeListener(_onCollectionPrefsChanged);
     _kw.dispose();
     _kwFocus.dispose();
     _onlineSub.dispose();
@@ -123,14 +120,6 @@ class _ShelfPageState extends State<ShelfPage> {
     _scrollCollection.dispose();
     _scrollOnline.dispose();
     super.dispose();
-  }
-
-  /// 开关关掉时第 4 枚胶囊不出现；停在那一枚就回落本地，
-  /// 否则会停在一个没有入口的页面上。
-  void _onCollectionPrefsChanged() {
-    if (!YmCollectionPrefs.instance.enabled && _tab == _tabCollection) {
-      setState(() => _tab = _tabLocal);
-    }
   }
 
   void _onRootTabChanged() {
@@ -684,10 +673,8 @@ class _ShelfPageState extends State<ShelfPage> {
           chip('在线（书签）', _tabOnline),
           const SizedBox(width: 8),
           chip('追帖', _tabTracked),
-          if (YmCollectionPrefs.instance.enabled) ...[
-            const SizedBox(width: 8),
-            chip('合集', _tabCollection),
-          ],
+          const SizedBox(width: 8),
+          chip('合集', _tabCollection),
         ],
       ),
     );
@@ -896,7 +883,6 @@ class _ShelfPageState extends State<ShelfPage> {
               YmLibrary.instance,
               ForumTrackStore.instance,
               ForumCollectionStore.instance,
-              YmCollectionPrefs.instance,
               YmCache.instance,
             ]),
             builder: (context, _) {
