@@ -330,6 +330,22 @@ void main() {
     expect(find.text('甲用户'), findsWidgets);
     expect(calls.length, greaterThanOrEqualTo(2));
     expect(calls.any((u) => u.contains('do=profile')), isTrue);
+    // 看别人的资料**不能**带 mycenter=1：实测站点会把人 302 到自己的资料页
+    // （被封禁用户的空间对他人不可访问时尤其如此）。
+    expect(calls.first, contains('uid=888888'));
+    expect(calls.first, isNot(contains('mycenter')));
+  });
+
+  testWidgets('看我自己的资料仍带 mycenter=1', (tester) async {
+    final calls = <String>[];
+    ForumHttp.debugHandler = (url) async {
+      calls.add(url);
+      return ForumRawResponse(status: 200, body: profileHtml());
+    };
+    await pump(tester, const ForumProfilePage());
+
+    expect(calls, isNotEmpty);
+    expect(calls.first, contains('mycenter=1'));
   });
 
   testWidgets('302 跳去登录页才是真的没登录', (tester) async {

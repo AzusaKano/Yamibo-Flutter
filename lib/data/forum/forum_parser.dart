@@ -298,9 +298,12 @@ ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? 
   final floor = int.tryParse(_first(block, RegExp(r'(\d+)\s*<sup>#</sup>')) ?? '');
   if (floor == null) return null;
 
-  final authorM =
-      RegExp(r'''<span class="z">\s*<a href="home\.php\?mod=space&amp;uid=(\d+)[^"]*">([\s\S]*?)</a>''')
-          .firstMatch(block);
+  // 作者链接：站内相对地址（`home.php?…`）与绝对地址（`https://…/home.php?…`）
+  // 都要认。用户保存下来的网页会把手写相对链接改写成绝对地址，只认相对写法时
+  // 这种页面解析出空 uid，点名字会落到「自己的主页」。
+  final authorM = RegExp(
+    r'''<span class="z">\s*<a href="(?:https?://[^"]*?)?/?home\.php\?mod=space(?:&amp;|&)uid=(\d+)[^"]*">([\s\S]*?)</a>''',
+  ).firstMatch(block);
 
   // 时间行：mtime li，先剥掉统计 span 再转文本
   final mtimeLi = _first(block, RegExp(r'<li class="mtime">([\s\S]*?)</li>')) ?? '';

@@ -412,6 +412,20 @@ const int _profileCacheLimit = 12;
 String _profileTarget(String uid) =>
     uid.isNotEmpty ? uid : ForumSession.account.value.uid;
 
+/// 拼空间页地址。**看别人的资料不要带 `mycenter=1`**。
+///
+/// 实测（2026-12-03）：被封禁用户的空间对他人是「不可访问」，带 `mycenter=1` 请求
+/// `…&uid=341295&mycenter=1&mobile=2` 时站点 302 到 `…&uid=<我自己>&do=profile&mycenter=1`
+/// —— 直接把人送到自己的资料页。浏览器访问同一个人的空间用的是
+/// `home.php?mod=space&uid=341295&mobile=2`（不带 mycenter），能正常拿到页面。
+///
+/// `mycenter=1` 只留给「看我自己的资料」：那一页才有设置入口 / `btn_exit`，
+/// 也是判断「这是我自己的页」的依据。
+String _spacePath(String base, String target, {String tail = '&mobile=2'}) {
+  if (target.isEmpty) return '$base&mycenter=1$tail';
+  return '$base&uid=$target$tail';
+}
+
 /// 取空间页原文，自己跟一跳 302。
 ///
 /// 站点对「只有 `mycenter=1`、没有 `do=profile`」的地址会先回 302 规范化
@@ -459,8 +473,7 @@ Future<ForumProfile> fetchForumProfile({String uid = ''}) async {
     return cached;
   }
 
-  final query = target.isEmpty ? '' : '&uid=$target';
-  final html = await _fetchSpaceHtml('/home.php?mod=space$query&mycenter=1&mobile=2');
+  final html = await _fetchSpaceHtml(_spacePath('/home.php?mod=space', target));
 
   ForumProfile? parsed;
   try {
@@ -469,6 +482,16 @@ Future<ForumProfile> fetchForumProfile({String uid = ''}) async {
     // 先看是不是站方的消息页（「用户空间不存在」也是 200），不是再原样上抛
     _throwIfSiteMessage(html, nothingRecognized: true);
     rethrow;
+  }
+
+  // 兜底：站点仍可能把人送回自己的页（封禁用户空间不可访问时的行为随站点变化）。
+  // 一旦发生，宁可报「看不到」，也不能拿自己的资料冒充别人的。
+  if (profileLandedOnSelf(
+    parsedUid: parsed.uid,
+    targetUid: target,
+    selfUid: ForumSession.account.value.uid,
+  )) {
+    throw YmHttpError('看不到这位用户的资料', code: 'PROFILE_MISMATCH');
   }
 
   _profileCache[key] = parsed;
@@ -507,10 +530,12 @@ Future<ForumUserThreads> fetchForumProfileThreads(
   int page = 1,
 }) async {
   final target = _profileTarget(uid);
-  final query = target.isEmpty ? '' : '&uid=$target';
   final html = await _fetchSpaceHtml(
-    '/home.php?mod=space$query&do=thread&view=me&order=dateline'
-    '&page=$page&mobile=2',
+    _spacePath(
+      '/home.php?mod=space',
+      target,
+      tail: '&do=thread&view=me&order=dateline&page=$page&mobile=2',
+    ),
   );
   final data = parseBoardPage(html, fid: '', page: page);
   _throwIfSiteMessage(html, nothingRecognized: data.threads.isEmpty);

@@ -85,3 +85,20 @@ class ForumProfile {
   /// 这是「我自己」的资料页。判据：页面有 `btn_exit`，或资料表头带「设置」。
   final bool isSelf;
 }
+
+/// 请求别人的资料页，结果拿回来「我自己」的页面。
+///
+/// 站点把 `…&uid=N&mycenter=1&mobile=2` 规范化时会丢掉 uid（跳成 `…&do=profile`），
+/// 跟过去就是自己的资料——不拦的话，点别人的名字会静静显示自己的页。
+///
+/// 判据只认这一种：三方 uid 都明确、请求的与拿到的不一样、且拿到的正是自己。
+/// 认不出 uid 的页面、以及别的页面（例如站点偶尔换模板），都不在这里拦。
+bool profileLandedOnSelf({
+  required String parsedUid,
+  required String targetUid,
+  required String selfUid,
+}) {
+  if (targetUid.isEmpty || parsedUid.isEmpty || selfUid.isEmpty) return false;
+  if (parsedUid == targetUid) return false;
+  return parsedUid == selfUid;
+}

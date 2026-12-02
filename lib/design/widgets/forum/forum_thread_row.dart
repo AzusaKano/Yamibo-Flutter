@@ -17,11 +17,18 @@ class YmForumThreadRow extends StatelessWidget {
     required this.thread,
     required this.onTap,
     this.compact = false,
+    this.showAuthor = true,
   });
 
   final ForumThreadSummary thread;
   final VoidCallback? onTap;
   final bool compact;
+
+  /// 元信息里是否印作者。
+  ///
+  /// 个人主页的「TA 的主题」里每条作者恒为同一个人（页头已经写着是谁），
+  /// 印出来是零信息量的重复，还占掉时间要用的宽度——那一处传 false。
+  final bool showAuthor;
 
   @override
   Widget build(BuildContext context) {
@@ -86,67 +93,34 @@ class YmForumThreadRow extends StatelessWidget {
               children: [
                 // 元信息「站点给什么印什么」：热点推荐条目只有标题 + 日期，
                 // 作者 / 计数拿不到就安静不印（不编 0；0.1.23 热区换站方
-                // 热点推荐数据源时加的口径，板块列表行不受影响——字段都有）
-                if (thread.author.isNotEmpty) ...[
-                  Flexible(
-                    child: Text(
-                      thread.author,
-                      style: TextStyle(
-                        fontSize: YmFont.small12,
-                        fontWeight: FontWeight.w700,
-                        color: c.text2,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                // 热点推荐数据源时加的口径，板块列表行不受影响——字段都有）。
+                //
+                // 与搜索结果行同一套排法：整段一段话、统一 text3、不加粗，
+                // 超长只在末尾省略。拆成几个 Flexible 时三项互相挤，作者名一长
+                // 时间就被压掉半截（2026-12-02 用户实测「时间根本写不完」）。
+                Expanded(
+                  child: Text(
+                    <String>[
+                      if (showAuthor && thread.author.isNotEmpty) thread.author,
+                      if (thread.time.isNotEmpty) thread.time,
+                      if (thread.typeTag.isNotEmpty) '#${thread.typeTag}',
+                    ].join(' · '),
+                    style: TextStyle(fontSize: YmFont.small12, color: c.text3),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  _dot(c),
-                ],
-                if (thread.time.isNotEmpty)
-                  Flexible(
-                    child: Text(
-                      thread.time,
-                      style: TextStyle(fontSize: YmFont.small12, color: c.text3),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                if (thread.typeTag.isNotEmpty) ...[
-                  _dot(c),
-                  Flexible(
-                    child: Text(
-                      '#${thread.typeTag}',
-                      style: TextStyle(fontSize: YmFont.small12, color: c.text3),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-                const Spacer(),
+                ),
+                const SizedBox(width: 8),
                 if (thread.replies > 0 || thread.views > 0)
                   Text(
-                    '${_fmt(thread.replies)} 回 · ${_fmt(thread.views)} 阅',
-                    style: TextStyle(
-                      fontSize: YmFont.small12,
-                      fontWeight: FontWeight.w700,
-                      color: c.text2,
-                    ),
+                    // 顺序与搜索一致：先阅读量、后回复量。
+                    '${_fmt(thread.views)} 阅 · ${_fmt(thread.replies)} 回',
+                    style: TextStyle(fontSize: YmFont.small12, color: c.text3),
                   ),
               ],
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _dot(YmColors c) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Container(
-        width: 2,
-        height: 2,
-        decoration: BoxDecoration(color: c.text3, shape: BoxShape.circle),
       ),
     );
   }

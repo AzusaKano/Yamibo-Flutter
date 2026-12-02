@@ -479,6 +479,8 @@ class _ForumProfilePageState extends State<ForumProfilePage> {
             for (final t in rows)
               YmForumThreadRow(
                 thread: t,
+                // 这里每条的作者恒为页头那位，印出来是零信息量的重复，还挤掉时间。
+                showAuthor: false,
                 onTap: () => openForumThread(context, t),
               ),
           ],

@@ -104,6 +104,9 @@ class YmAsyncState<T> extends State<YmAsync<T>> {
           // 只如实转发站点原文（2026-11-15 定调：不做重试承诺）。阅读侧不会抛
           // 这个码，行为不变。
           final siteMsg = err is YmHttpError && err.code == 'SITE_MESSAGE';
+          // 空间打不开（被封禁 / 不对外开放）：站点会把人送回自己的资料页，
+          // 取数层拦住并抛这个码。确定性失败，重试没有意义——标题说清楚、不挂按钮。
+          final noSpace = err is YmHttpError && err.code == 'PROFILE_MISMATCH';
           final waf = !login && !siteMsg && err is YmHttpError && err.code == 'WAF' && widget.onWaf != null;
           final body = login
               ? YmLoginRequired(
@@ -115,14 +118,16 @@ class YmAsyncState<T> extends State<YmAsync<T>> {
                   desc: widget.loginDesc,
                 )
               : YmStateView(
-                  title: siteMsg ? '论坛暂时无法访问' : widget.errorTitle,
+                  title: siteMsg
+                      ? '论坛暂时无法访问'
+                      : (noSpace ? '看不到这位用户的资料' : widget.errorTitle),
                   desc: err is YmHttpError ? err.message : '请检查网络后重试',
                   // WAF：单按钮「去验证」收束（打开网页拿通行证自动关页自动重试，
-                  // 0.1.19 拍板）；站方消息不挂按钮；其余照旧「重试」
-                  actionLabel: siteMsg
+                  // 0.1.19 拍板）；站方消息与「空间打不开」不挂按钮；其余照旧「重试」
+                  actionLabel: (siteMsg || noSpace)
                       ? null
                       : (waf ? '去验证' : '重试'),
-                  onAction: siteMsg
+                  onAction: (siteMsg || noSpace)
                       ? null
                       : (waf ? () => widget.onWaf!(context, reload) : reload),
                 );

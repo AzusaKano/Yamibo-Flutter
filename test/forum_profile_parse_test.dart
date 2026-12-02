@@ -6,6 +6,7 @@
 //   ③ `-` / 空 span / 裸 `http://` 一律归 null 且整行不出现。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yamibo_flutter/data/forum/forum_parser.dart';
+import 'package:yamibo_flutter/data/forum/forum_user.dart' show profileLandedOnSelf;
 import 'package:yamibo_flutter/data/http.dart' show YmHttpError;
 
 /// 他人视角：三格齐全 + 资料行齐全 + 签名单独一块。
@@ -187,5 +188,22 @@ void main() {
     final p = parseUserProfile('<html><body><h2 class="name">甲用户</h2></body></html>');
     expect(p.name, '甲用户');
     expect(p.fields, isEmpty);
+  });
+
+  // 资料页归属：站点 302 会丢掉 uid（`…&uid=N&mycenter=1` → `…&do=profile`），
+  // 跟过去就拿到自己的页；不拦就会「点别人的名字，显示自己的资料」。
+  test('归属校验：请求别人却拿回自己的页 → 判为落到自己', () {
+    bool landed(String parsed, String target, String self) =>
+        profileLandedOnSelf(
+          parsedUid: parsed,
+          targetUid: target,
+          selfUid: self,
+        );
+
+    expect(landed('341295', '341295', '1001'), isFalse, reason: '对上了');
+    expect(landed('1001', '341295', '1001'), isTrue, reason: '请求别人、拿回自己');
+    expect(landed('', '341295', '1001'), isFalse, reason: '认不出 uid 就不拦');
+    expect(landed('1001', '', '1001'), isFalse, reason: '看自己的资料');
+    expect(landed('1001', '341295', ''), isFalse, reason: '不知道我是谁就不拦');
   });
 }

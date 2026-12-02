@@ -1,7 +1,7 @@
 name: yamibo_flutter
 description: "百合会第三方客户端（非官方）· Flutter"
 publish_to: 'none'
-version: 0.1.57+2082
+version: 0.1.58+2083
 
 environment:
   sdk: ^3.13.5
