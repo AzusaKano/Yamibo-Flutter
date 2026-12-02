@@ -13,7 +13,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../http.dart' show YmDebugRequest, YmHttpError;
+import '../native_bridge.dart' show YmNative;
 import 'forum_auth.dart';
 
 const String kForumBase = 'https://bbs.yamibo.com';
@@ -45,6 +48,25 @@ class ForumRawResponse {
   final String? location;
 }
 
+/// 测试桩响应（[ForumHttp.debugTransport]）。字段与真实响应对齐，缺省即「没有」。
+class ForumStubResponse {
+  const ForumStubResponse(
+    this.status,
+    this.body, {
+    this.headers = const <String, String>{},
+    this.setCookie = const <String>[],
+    this.location,
+  });
+
+  final int status;
+  final String body;
+
+  /// 响应头，小写名（同 [_IsoResponse.headers]）。
+  final Map<String, String> headers;
+  final List<String> setCookie;
+  final String? location;
+}
+
 /// isolate 里的请求描述与结果（不携带闭包 / 单例状态，可跨 isolate 传递）。
 class _IsoRequest {
   const _IsoRequest({
@@ -66,13 +88,32 @@ class _IsoResponse {
     required this.status,
     required this.body,
     required this.setCookie,
+    required this.headers,
     this.location,
   });
   final int status;
   final String body;
   final List<String> setCookie;
+
+  /// 诊断用：只挑几个定性非 2xx 时有用的响应头（小写名 → 值）。
+  final Map<String, String> headers;
   final String? location;
 }
+
+/// 非 2xx 时值得记下来的响应头：谁在前台（`server`）、哪次边缘事件（`cf-ray`）、
+/// 是不是被防护层接管（`cf-mitigated`）、以及站点自己给的提示。
+const List<String> _kDiagHeaderNames = <String>[
+  'server',
+  'cf-ray',
+  'cf-mitigated',
+  'cf-cache-status',
+  'content-type',
+  'content-length',
+  'x-powered-by',
+  'x-tengine-error',
+  'location',
+  'retry-after',
+];
 
 Future<_IsoResponse> _isoSend(_IsoRequest r) async {
   final client = HttpClient()
@@ -91,10 +132,16 @@ Future<_IsoResponse> _isoSend(_IsoRequest r) async {
     final bytes = await res
         .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
         .timeout(r.timeout);
+    final picked = <String, String>{};
+    for (final name in _kDiagHeaderNames) {
+      final v = res.headers.value(name);
+      if (v != null) picked[name] = v;
+    }
     return _IsoResponse(
       status: res.statusCode,
       body: utf8.decode(bytes, allowMalformed: true),
       setCookie: res.headers[HttpHeaders.setCookieHeader] ?? const <String>[],
+      headers: picked,
       location: res.headers.value(HttpHeaders.locationHeader),
     );
   } finally {
@@ -104,15 +151,80 @@ Future<_IsoResponse> _isoSend(_IsoRequest r) async {
 
 /// 站点的挑战层响应，两种形态都只做识别 + 人话报错：
 ///
-/// - 405 形态：响应体带挑战页特征；
+/// - 405 形态：**状态码即判据**。防护层接管请求时走 405。此前还要求响应体里带
+///   `__noxexpire` / `/nox_` / `gangplank_`——那是「今天恰好是这个模板」的巧合，
+///   站点换一版挑战页就会退化成「站点返回 405」这种技术话。响应体特征现在只用于
+///   日志标注变体（见 [forumWafVariant]），不参与判定。
 /// - 200 形态：**状态码 200 也可能是挑战页**。此前被当普通 200 喂给解析器，
-///   解析出来全是垃圾 → 整个论坛「打不开」。识别出来统一走人话报错。
+///   解析出来全是垃圾 → 整个论坛「打不开」。这一形态没有状态码可用，仍按响应体
+///   特征识别。
 bool isForumWafChallenge(int status, String body) {
   if (body.contains('acw_sc__v2') && body.contains('arg1=')) return true;
-  return status == 405 &&
-      (body.contains('__noxexpire') ||
-          body.contains('/nox_') ||
-          body.contains('gangplank_'));
+  return status == 405;
+}
+
+/// 云端限流标记（y300 的口径）：`x-tengine-error: denied by http_auto_ratelimit`。
+///
+/// 本站是否真的会下发未实测，只做识别与日志标注，**不参与判定、不改变重放策略**。
+/// 其余 `x-tengine-error` 值按「明确拒绝」看，同样只进日志。
+const String kTengineRateLimit = 'denied by http_auto_ratelimit';
+
+/// 挑战层的票据按前缀分两类。哪一类能过，取决于挑战是谁发的，不能互换。
+///
+/// 这里只认前缀，不复述票据全名：名字来自 `ForumSession` 那份并入名单，改一处就够。
+/// `acw` 前缀对 200 形态，`nox` 前缀对 405 家族。
+const String kAcwTicketPrefix = 'acw';
+const String kNoxTicketPrefix = 'nox';
+
+/// 挑战变体标注（用于日志与挑票，四个取值：`nox` / `acw` / `tengine` / `none`）。
+///
+/// 判定顺序：限流标记 → 非 405 只可能是 acw（这类挑战不走 200）→ 405 看响应体标记。
+/// 标记按**小写**比对：实测挑战页写的是 `__noxExpire`（大写 E），脚本地址是
+/// `…/2.1/nox_20260413.js`（`nox_` 前面没有斜杠），照原样写成小写 + 带斜杠会漏。
+String forumWafVariant(int status, String body, Map<String, String> headers) {
+  final tengine = _headerOf(headers, 'x-tengine-error')?.trim().toLowerCase();
+  if (tengine == kTengineRateLimit) return 'tengine';
+  if (status != 405) return 'acw';
+  final lower = body.toLowerCase();
+  final marked = lower.contains('__noxexpire') ||
+      lower.contains('nox_') ||
+      lower.contains('gangplank_');
+  return marked ? 'nox' : 'none';
+}
+
+/// 这次挑战该拿哪一类票去重放；null = 不重放。
+///
+/// - `acw`：200 形态，认 acw 前缀的票；
+/// - `nox` / `none`：405 家族，只认 nox 前缀的票（`none` 只是没认出标记，仍是这族）；
+/// - `tengine`：云端限流，重放一次不会变好，直接不重放。
+///
+/// 2026-12-02 真机取证：405 挑战时 WebView 里只有 acw 那张票，拿去重放必然还是 405。
+/// 按形态挑票之后，这种情况不再白发一个请求，日志也能直接看出「缺哪张票」。
+String? wafTicketPrefixFor(String variant) {
+  if (variant == 'acw') return kAcwTicketPrefix;
+  if (variant == 'nox' || variant == 'none') return kNoxTicketPrefix;
+  return null;
+}
+
+String? _headerOf(Map<String, String> headers, String name) {
+  final direct = headers[name];
+  if (direct != null) return direct;
+  for (final e in headers.entries) {
+    if (e.key.toLowerCase() == name) return e.value;
+  }
+  return null;
+}
+
+/// 罐里是否已经有某一类票（按名字前缀找，不复述票据全名）。
+bool _jarHasTicketPrefix(String prefix) {
+  final cookie = ForumSession.cookieHeader();
+  if (cookie == null || cookie.isEmpty) return false;
+  for (final part in cookie.split(';')) {
+    final eq = part.indexOf('=');
+    final name = (eq > 0 ? part.substring(0, eq) : part).trim();
+    if (name.startsWith(prefix)) return true;
+  }
+  return false;
 }
 
 /// 论坛通道。单车道：间隔 400ms、并发 1，先到先走（论坛暂时没有预取场景）。
@@ -124,7 +236,20 @@ class ForumHttp {
   /// 测试用：拦截所有请求、不联网。设为 null 走真实网络。
   static Future<ForumRawResponse> Function(String url)? debugHandler;
 
-  /// 测试用：每次请求真正发出前回调（比 [debugHandler] 早）。断言 UA / Referer / Cookie 用。
+  /// 测试用：替换**真实网络发送**，结果照常经过挑战 / 借证 / 取证分支。
+  ///
+  /// [debugHandler] 是把整条请求短路成一条返回值，测不到恢复逻辑；要测「405 → 借证 →
+  /// 重放」就得从这一层换掉，见 `test/forum_waf_test.dart`。
+  static Future<ForumStubResponse> Function(
+    String url,
+    Map<String, String> headers,
+  )? debugTransport;
+
+  /// 测试用：替换「从 WebView 借挑战层凭据」（平台通道在测试环境不存在）。
+  /// 返回实际拿到的凭据名；空列表 = 借不到。
+  static Future<List<String>> Function()? debugBorrowWafPass;
+
+  /// 每次请求真正发出前回调（比 [debugHandler] 早）。断言 UA / Referer / Cookie 用。
   static void Function(YmDebugRequest req)? debugOnSend;
 
   /// 最近一次请求的面包屑（诊断导出用：网络层失败没有响应原文可抓，
@@ -142,6 +267,158 @@ class ForumHttp {
   }
 
   static String netLogDump() => _netLog.isEmpty ? '(本次启动还没有请求)' : _netLog.join('\n');
+
+  static String _last302Key = '';
+  static int _last302At = 0;
+
+  /// 302 的落点记录：只记「哪个地址跳去哪」，不带 body、不带凭据。
+  /// 同一地址跳同一处时 30 秒内只留一条，别让连带跳转把环形日志刷满。
+  static void _netLogAdd302(String method, String path, String? location) {
+    final key = '$path|${location ?? ''}';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (key == _last302Key && now - _last302At < 30000) return;
+    _last302Key = key;
+    _last302At = now;
+    final to = (location == null || location.isEmpty) ? '(无 Location)' : location;
+    _netLogAdd('${_at()} 302 $method $path → $to');
+  }
+
+  /// 仅测试用：清掉环形日志、去重窗口与借证单飞态。
+  @visibleForTesting
+  static void resetDiagForTest() {
+    _netLog.clear();
+    _lastDetailKey = '';
+    _lastDetailAt = 0;
+    _last302Key = '';
+    _last302At = 0;
+    _imgFailAt.clear();
+    _wafBorrow = null;
+  }
+
+  /* ------------------------- 被拦取证（2026-12-01 临时） ------------------------- */
+
+  /// 拦截页只在**被标记的那条路上**出现：真机同 IP 同 UA 的 WebView 一切正常，
+  /// 所以拿不到挑战页原文。这里在非 2xx 时把「谁在拦」的证据直接写进环形日志：
+  /// 状态 + 关键响应头 + body 前 700 字节（压成一行）+ 两侧 Cookie **名**对照。
+  ///
+  /// 只记名字不记值：值里可能有登录凭据。跑完定性就整体撤掉，别留在正式版里。
+  static const int _kBodyHeadLimit = 700;
+
+  static String _lastDetailKey = '';
+  static int _lastDetailAt = 0;
+
+  /// `a=1; b=2` → `a,b`（只要名字）。
+  static List<String> _cookieNamesOf(String? header) {
+    if (header == null || header.trim().isEmpty) return const <String>[];
+    final names = <String>[];
+    for (final part in header.split(';')) {
+      final eq = part.indexOf('=');
+      final name = (eq > 0 ? part.substring(0, eq) : part).trim();
+      if (name.isNotEmpty && !names.contains(name)) names.add(name);
+    }
+    return names;
+  }
+
+  static String _oneLineBody(String body) {
+    final head =
+        body.length > _kBodyHeadLimit ? body.substring(0, _kBodyHeadLimit) : body;
+    return head.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// 同一条拦截反复命中时只留一份：原文不变的话，重复记只会把别的日志挤掉。
+  /// 一次挑战的多条 `取证`（变体 / 借证 / 重放）共用这一个 30 秒窗口。
+  static bool _claimDetailSlot(_IsoResponse res) {
+    final heads = res.headers.entries.map((e) => '${e.key}=${e.value}').join(' ');
+    final key = '${res.status}|$heads|${_oneLineBody(res.body)}';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (key == _lastDetailKey && now - _lastDetailAt < 30000) return false;
+    _lastDetailKey = key;
+    _lastDetailAt = now;
+    return true;
+  }
+
+  static String _at() => DateTime.now().toString().substring(11, 19);
+
+  /// 写「谁在拦」的证据。[claim] 为 null 时自己判定 30 秒窗口（非挑战的 4xx / 5xx
+  /// 走这条）；挑战路径已在借证前认领过窗口，传 true 直接记、传 false 直接跳过。
+  static Future<void> _logFailureDetail(
+    String method,
+    String path,
+    _IsoResponse res, {
+    bool? claim,
+  }) async {
+    if (claim == false) return;
+    if (claim == null && !_claimDetailSlot(res)) return;
+    try {
+      final oneLine = _oneLineBody(res.body);
+      final heads = res.headers.entries.map((e) => '${e.key}=${e.value}').join(' ');
+      final setCookieNames = <String>[];
+      for (final line in res.setCookie) {
+        final first = line.split(';').first;
+        final eq = first.indexOf('=');
+        if (eq > 0) setCookieNames.add(first.substring(0, eq).trim());
+      }
+
+      final at = _at();
+      _netLogAdd('$at 取证 $method $path → ${res.status} $heads'
+          '${setCookieNames.isEmpty ? '' : ' set-cookie名字=${setCookieNames.join("+")}'}');
+      _netLogAdd('$at 取证 body $oneLine');
+      _netLogAdd('$at 取证 cookie原生=[${_cookieNamesOf(ForumSession.cookieHeader()).join(",")}]');
+
+      var webview = '(读不到)';
+      try {
+        final raw = await YmNative.cookie('$kForumBase/')
+            .timeout(const Duration(seconds: 3));
+        webview = raw.trim().isEmpty ? '(空)' : _cookieNamesOf(raw).join(',');
+      } catch (_) {
+        // 通道不可用 / 超时：如实留「读不到」，不阻塞请求
+      }
+      _netLogAdd('$at 取证 cookieWebView=[$webview]');
+    } catch (_) {
+      // 取证本身失败绝不能影响请求结果
+    }
+  }
+
+  /* -------------------------- 借证（挑战层凭据） -------------------------- */
+
+  /// 借证上限：WebView 取 Cookie 是异步平台通道，测试环境可能永不返回。
+  /// 这个通道被所有论坛请求共用，等太久等于整站卡住。
+  static const Duration kWafBorrowTimeout = Duration(seconds: 3);
+
+  static Future<List<String>>? _wafBorrow;
+
+  /// 从 WebView 借一次挑战层凭据，**单飞**：并发请求同时被拦时共用同一次借证
+  /// （平台通道慢，各借各的会互相踩）。借完无论成败立刻放开，下一次挑战重新试。
+  ///
+  /// 返回实际拿到的凭据名（空列表 = 借不到或通道超时）。
+  @visibleForTesting
+  static Future<List<String>> borrowWafPassOnce() {
+    final running = _wafBorrow;
+    if (running != null) return running;
+    final task = _runWafBorrow().timeout(
+      kWafBorrowTimeout,
+      onTimeout: () => const <String>[],
+    );
+    _wafBorrow = task;
+    unawaited(task.whenComplete(() {
+      if (identical(_wafBorrow, task)) _wafBorrow = null;
+    }));
+    return task;
+  }
+
+  static Future<List<String>> _runWafBorrow() async {
+    final hook = debugBorrowWafPass;
+    if (hook != null) {
+      try {
+        return await hook();
+      } catch (_) {
+        return const <String>[];
+      }
+    }
+    final hits = <String>[];
+    final got = await ForumSession.absorbWafPassFromWebview(into: hits);
+    return got ? hits : const <String>[];
+  }
 
   /// 图片加载失败诊断（2026-11-15 加）：头像/帖子图走 Flutter 自带的
   /// Image.network，**不经过本通道**——失败时既没 URL 也没状态码，排查全靠猜
@@ -365,6 +642,18 @@ class ForumHttp {
     Future<_IsoResponse> sendIso() async {
       final sw = Stopwatch()..start();
       final at = DateTime.now().toString().substring(11, 19);
+      final stubTransport = debugTransport;
+      if (stubTransport != null) {
+        final r = await stubTransport(kForumBase + path, finalHeaders);
+        _netLogAdd('$at $method $path → ${r.status} (stub)');
+        return _IsoResponse(
+          status: r.status,
+          body: r.body,
+          setCookie: r.setCookie,
+          headers: r.headers,
+          location: r.location,
+        );
+      }
       try {
         final r = await Isolate.run<_IsoResponse>(() => _isoSend(_IsoRequest(
               method: method,
@@ -389,19 +678,56 @@ class ForumHttp {
 
     var res = await sendIso();
 
-    // 挑战响应：取一次 WebView 会话里的凭据重放（详见
-    // ForumSession.absorbWafPassFromWebview）。只重放一次，仍被拦就是真的过不去
-    // → 人话报错，别无限撞。
-    if (isForumWafChallenge(res.status, res.body) && res.body.contains('acw_sc__v2')) {
-      if (await ForumSession.absorbWafPassFromWebview()) {
-        res = await sendIso();
+    // 挑战响应：按形态挑一张对口的票重放一次（详见 [wafTicketFor]）。只重放一次，
+    // 仍被拦就是真的过不去 → 人话报错，别无限撞。
+    final challenged = isForumWafChallenge(res.status, res.body);
+    final variant =
+        challenged ? forumWafVariant(res.status, res.body, res.headers) : 'none';
+    final wanted = challenged ? wafTicketPrefixFor(variant) : null;
+    // 一次挑战的多条取证共用同一个 30 秒窗口：原文不变时重复记会把别的日志挤掉。
+    final claim = challenged && _claimDetailSlot(res);
+    if (challenged) {
+      if (claim) {
+        _netLogAdd('${_at()} 取证 挑战变体 body标记=[$variant]');
+      }
+      if (wanted == null) {
+        // 云端限流：重放没有意义，连借证都不做。
+        if (claim) _netLogAdd('${_at()} 取证 重放 跳过 形态=[$variant]');
+      } else {
+        // 罐里已经有这类票就不用去 WebView 借：省一次平台通道往返。
+        final inJar = _jarHasTicketPrefix(wanted);
+        final hits = inJar ? const <String>[] : await borrowWafPassOnce();
+        if (claim) {
+          _netLogAdd('${_at()} 取证 借证 命中=[${hits.join(",")}] 需要=[$wanted]'
+              '${inJar ? "（罐里已有）" : ""}');
+        }
+        final ready = inJar || hits.any((h) => h.startsWith(wanted));
+        if (ready) {
+          // 票要进这一次重放的请求头；调用方显式指定了 Cookie（写操作）时不覆盖。
+          if (!headers.containsKey(HttpHeaders.cookieHeader)) {
+            final cookie = ForumSession.cookieHeader();
+            if (cookie != null && cookie.isNotEmpty) {
+              finalHeaders[HttpHeaders.cookieHeader] = cookie;
+            }
+          }
+          res = await sendIso();
+          if (claim) _netLogAdd('${_at()} 取证 重放 → ${res.status}');
+        } else if (claim) {
+          // 票种不对口：不拿别的票撞，白跑一次请求而已。
+          _netLogAdd('${_at()} 取证 重放 跳过 缺=[$wanted]');
+        }
       }
     }
 
     ForumSession.absorbSetCookie(res.setCookie);
 
-    if (isForumWafChallenge(res.status, res.body)) {
-      throw YmHttpError('论坛正在安全验证，请稍后再试', code: 'WAF', status: res.status);
+    // 取证（2026-12-01 临时）：挑战页 / 4xx / 5xx 的原文只在这里能拿到。
+    final waf = isForumWafChallenge(res.status, res.body);
+    if (waf || res.status < 200 || res.status >= 400) {
+      await _logFailureDetail(method, path, res, claim: challenged ? claim : null);
+    }
+    if (waf) {
+      throw YmHttpError('论坛正在安全验证，约 30 秒后再试', code: 'WAF', status: res.status);
     }
     if (res.status >= 200 && res.status < 300) {
       return ForumRawResponse(status: res.status, body: res.body);
@@ -412,6 +738,9 @@ class ForumHttp {
       if (redirectOk) {
         return ForumRawResponse(status: res.status, body: res.body, location: res.location);
       }
+      // 302 多半是站点波动（会话瞬时失效、临时跳转），客户端分不出真假，
+      // 所以判定与重试都不改，只留一条落点记录：跳去哪决定了下次怎么处理。
+      _netLogAdd302(method, path, res.location);
       throw YmHttpError('需要登录后才能使用', code: 'LOGIN_REQUIRED', status: res.status);
     }
     throw YmHttpError('站点返回 ${res.status}', code: 'HTTP', status: res.status);

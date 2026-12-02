@@ -16,6 +16,8 @@ import 'package:yamibo_flutter/data/forum/forum_external_source.dart';
 import 'package:yamibo_flutter/data/forum/forum_track.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/design/widgets/menu.dart';
+import 'package:yamibo_flutter/design/widgets/button.dart' show YmDialogButton;
+import 'package:yamibo_flutter/design/widgets/chip.dart' show YmChip;
 import 'package:yamibo_flutter/design/widgets/nav_icon.dart';
 import 'package:yamibo_flutter/design/widgets/top_bar.dart';
 import 'package:yamibo_flutter/pages/forum/forum_collection_edit_page.dart';
@@ -340,6 +342,78 @@ void main() {
     });
   });
 
+  testWidgets('批量重命名：不重编号时，开始数字 / 方向 / 位置 三处灰显', (tester) async {
+    await pumpPage(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (ctx) => Center(
+            child: TextButton(
+              onPressed: () => showCollectionRenameSheet(
+                ctx,
+                samples: const <String>['第7话', '第8话'],
+                count: 2,
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    YmChip chip(String label) =>
+        tester.widget<YmChip>(find.widgetWithText(YmChip, label));
+    YmSheetInput startInput() => tester.widget<YmSheetInput>(
+          find.byWidgetPredicate(
+            (w) => w is YmSheetInput && w.hint == '1',
+          ),
+        );
+
+    // 初始：匹配为空 = 整名替换，序号参与
+    expect(startInput().enabled, isTrue);
+    expect(chip('递增').enabled, isTrue);
+
+    // 去掉【】前缀：只治名字、不编号 → 开始数字与方向全灰
+    // （预设条是横滑的，这一枚在可视区外，先滚进来再点）
+    await tester.ensureVisible(find.text('去掉【】前缀'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('去掉【】前缀'));
+    await tester.pumpAndSettle();
+    expect(startInput().enabled, isFalse);
+    expect(chip('递增').enabled, isFalse);
+    expect(chip('递减').enabled, isFalse);
+
+    // 正则 + 捕获组、替换里没有 {n}：仍然不编号
+    await tester.enterText(
+      find.byWidgetPredicate((w) => w is YmSheetInput && w.hint.contains('正则')),
+      r'第(\d+)话',
+    );
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is YmSheetInput && w.hint.contains('捕获组'),
+      ),
+      r'第$1章',
+    );
+    await tester.pumpAndSettle();
+    expect(startInput().enabled, isFalse);
+    expect(chip('递增').enabled, isFalse);
+    expect(find.text('第7话 → 第7章'), findsOneWidget);
+
+    // 替换里写上 {n}：序号重新参与，开始数字与方向可用
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) => w is YmSheetInput && w.hint.contains('捕获组'),
+      ),
+      r'第{n}章',
+    );
+    await tester.pumpAndSettle();
+    expect(startInput().enabled, isTrue);
+    expect(chip('递增').enabled, isTrue);
+    await drain(tester);
+  });
+
   testWidgets('批量重命名弹层：点预设后预览跟着变', (tester) async {
     await pumpPage(
       tester,
@@ -363,12 +437,23 @@ void main() {
     expect(find.text('批量重命名'), findsOneWidget);
     expect(find.text('第N话'), findsOneWidget);
 
-    // 补零预设：开始数字填 01，预览要跟着补零，并且最多只列三行
-    await tester.tap(find.text('第NN话（补零）'));
+    // 修剪预设：只留第N话，话号原值不动（不重编号）
+    await tester.ensureVisible(find.text('只留第N话'));
     await tester.pumpAndSettle();
-    expect(find.text('第7话 → 第01话'), findsOneWidget);
+    await tester.tap(find.text('只留第N话'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 第7话'), findsOneWidget);
+
+    // 加缀预设：原名不动，前面补号（预设条横滑，后面的先滚进来）
+    await tester.ensureVisible(find.text('前面加序号'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('前面加序号'));
+    await tester.pumpAndSettle();
+    expect(find.text('第7话 → 1第7话'), findsOneWidget);
 
     // 换成纯编号：整名变成序号
+    await tester.ensureVisible(find.text('纯编号'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('纯编号'));
     await tester.pumpAndSettle();
     expect(find.text('第7话 → 1'), findsOneWidget);
@@ -399,6 +484,9 @@ void main() {
     await tester.tap(find.text('批量重命名'));
     await tester.pumpAndSettle();
 
+    // 预设条横滑，覆盖型排在最右，先滚进来
+    await tester.ensureVisible(find.text('第N话'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('第N话'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('递减'));
@@ -1176,8 +1264,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('检查中：副行显示进度，⋯ 仍在，菜单里「检查更新」灰显挡住重复触发',
-      (tester) async {
+  testWidgets('检查中：进度在弹层里，页面被盖住，取消要走确认', (tester) async {
     final store = ForumCollectionStore.instance;
     final c = store.createCollection(name: '甲');
     store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
@@ -1193,29 +1280,143 @@ void main() {
     // 闸门没放行：检查一直停在第一条规则上
     await tester.pumpAndSettle();
 
-    // 进度写在副行，标题与 ⋯ 都不动
+    // 进度在弹层正文里，副行不动
     expect(find.text('正在检查 1/1'), findsOneWidget);
-    expect(find.text('空合集'), findsNothing);
-    expect(find.byType(YmMenuIconTrigger), findsOneWidget);
+    expect(find.text('空合集'), findsOneWidget, reason: '副行仍是原本的副行');
 
-    // 菜单照常能开，只是「检查更新」这一行灰着并说明原因
-    await tester.tap(find.byType(YmMenuIconTrigger));
+    // 点空白不关弹层，先问一句
+    await tester.tapAt(const Offset(10, 120));
     await tester.pumpAndSettle();
-    expect(find.text('正在检查…'), findsOneWidget);
-    await tester.tap(find.text('检查更新'));
+    expect(find.text('放弃检查？'), findsOneWidget);
+
+    // 取消 = 继续检查：弹层还在，也不再发第二次请求
+    await tester.tap(find.widgetWithText(YmDialogButton, '取消'));
     await tester.pumpAndSettle();
+    expect(find.text('放弃检查？'), findsNothing);
+    expect(find.text('正在检查 1/1'), findsOneWidget);
     expect(checker.calls, 1, reason: '检查中再点一次不发请求');
 
-    // 关上菜单，放行闸门
-    await tester.tapAt(const Offset(10, 700));
+    // 放弃 = 关弹层、丢掉这一轮，且不占 60 秒锁（可以立刻重来）
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    checker.gate!.complete(const CollectionUpdateResult());
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('放弃检查？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(YmDialogButton, '放弃'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在检查 1/1'), findsNothing);
+    expect(find.text('已是最新'), findsNothing, reason: '放弃不算跑完，不报结论');
 
-    expect(find.text('已是最新'), findsOneWidget);
-    expect(find.text('空合集'), findsOneWidget, reason: '副行回到原本的副行');
-    expect(find.textContaining('正在检查'), findsNothing);
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(checker.calls, 2, reason: '放弃的那轮不占锁，能立刻再来一次');
+
+    checker.gate!.complete(const CollectionUpdateResult());
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('检查中：确认框开着时检查跑完，先收场再关弹层', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g1 = store.byId(c.id)!.groups.first.id;
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    final checker = _CountingChecker(gate: Completer<CollectionUpdateResult>());
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    // 确认框开着的时候，检查跑完了
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃检查？'), findsOneWidget);
+    checker.gate!.complete(CollectionUpdateResult(
+      candidates: <CollectionUpdateCandidate>[
+        CollectionUpdateCandidate(
+          tid: '2',
+          title: '第2话',
+          ruleKeyword: '甲',
+          targetGroupId: g1,
+        ),
+      ],
+      rulesRun: 1,
+    ));
+    await tester.pumpAndSettle();
+
+    // 弹层不能被那一问顶掉，否则结果就丢了
+    expect(find.text('放弃检查？'), findsOneWidget);
+    expect(find.text('正在检查 1/1'), findsOneWidget);
+
+    // 取消放弃：这一问收场后弹层才关，接着开结果弹层
+    await tester.tap(find.widgetWithText(YmDialogButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃检查？'), findsNothing);
+    expect(find.text('正在检查 1/1'), findsNothing);
+    expect(find.text('发现 1 条更新'), findsOneWidget);
+
+    await tester.tap(find.text('加入 1 条'));
+    await tester.pumpAndSettle();
+    expect(store.byId(c.id)!.groups.first.entries.map((e) => e.tid), <String>['2']);
+    await tester.pump(const Duration(seconds: 2));
+    await drain(tester);
+  });
+
+  testWidgets('结果弹层：点空白先问「放弃更新？」，取消继续勾，放弃才关', (tester) async {
+    final store = ForumCollectionStore.instance;
+    final c = store.createCollection(name: '甲');
+    final g1 = store.byId(c.id)!.groups.first.id;
+    store.setUpdateRules(c.id, <UpdateRule>[const UpdateRule(keyword: '甲')]);
+    final checker = _CountingChecker(
+      result: CollectionUpdateResult(
+        candidates: <CollectionUpdateCandidate>[
+          CollectionUpdateCandidate(
+            tid: '2',
+            title: '第2话',
+            ruleKeyword: '甲',
+            targetGroupId: g1,
+          ),
+        ],
+        rulesRun: 1,
+      ),
+    );
+
+    await pumpPage(
+      tester,
+      ForumCollectionPage(collectionId: c.id, updateChecker: checker),
+    );
+    await tester.tap(find.byType(YmMenuIconTrigger));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+    expect(find.text('发现 1 条更新'), findsOneWidget);
+
+    // 误触空白：不直接关，先问
+    await tester.tapAt(const Offset(10, 120));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃更新？'), findsOneWidget);
+    expect(find.text('检查结果将不会保留'), findsOneWidget);
+
+    // 取消：弹层留着，勾选也留着
+    await tester.tap(find.widgetWithText(YmDialogButton, '取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃更新？'), findsNothing);
+    expect(find.text('加入 1 条'), findsOneWidget);
+
+    // 放弃：关掉，一条都不落库
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃更新？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(YmDialogButton, '放弃'));
+    await tester.pumpAndSettle();
+    expect(find.text('发现 1 条更新'), findsNothing);
+    expect(store.byId(c.id)!.groups.first.entries, isEmpty);
     await tester.pump(const Duration(seconds: 2));
     await drain(tester);
   });
@@ -1323,7 +1524,7 @@ void main() {
     await tester.tap(find.text('检查更新'));
     await tester.pumpAndSettle();
 
-    expect(find.text('论坛正在安全验证，稍后再试'), findsOneWidget);
+    expect(find.text('论坛正在安全验证，约 30 秒后再试'), findsOneWidget);
     expect(find.text('已是最新'), findsNothing, reason: '失败不能报「已是最新」');
     expect(store.byId(c.id)!.lastCheckedAt, 0);
     expect(store.byId(c.id)!.entryCount, 0);
@@ -1343,6 +1544,7 @@ class _CountingChecker implements CollectionUpdateChecker {  _CountingChecker({t
   Future<CollectionUpdateResult> check(
     Collection collection, {
     void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
   }) {
     calls++;
     final total = collection.updateRules.length +

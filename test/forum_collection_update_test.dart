@@ -44,6 +44,39 @@ class _FakeSearcher implements CollectionUpdateSearcher {
   }
 }
 
+/// 假搜索（分页版）：按页码给结果，`hasNext` 由「后面还有没有页」推出，
+/// 可指定第几页失败。记录实际请求过的页码，用来钉「翻到几页停」。
+class _PagedSearcher implements CollectionUpdateSearcher {
+  _PagedSearcher(this.pages, {this.failOnPage});
+
+  /// 下标 0 = 第 1 页。
+  final List<List<ForumSearchItem>> pages;
+  final int? failOnPage;
+  final List<int> requested = <int>[];
+  final List<String> started = <String>[];
+
+  @override
+  Future<ForumSearchSession> start(String keyword) async {
+    started.add(keyword);
+    return ForumSearchSession(
+      searchId: 's1',
+      keyword: keyword,
+      resultPath: '/search.php?mod=forum&searchid=1',
+    );
+  }
+
+  @override
+  Future<ForumSearchResults> page(ForumSearchSession session, int page) async {
+    requested.add(page);
+    if (page == failOnPage) throw YmHttpError('被拦', code: 'WAF');
+    return ForumSearchResults(
+      items: page <= pages.length ? pages[page - 1] : const <ForumSearchItem>[],
+      hasNext: page < pages.length,
+      page: page,
+    );
+  }
+}
+
 /// 假来源帖：返回给定 HTML，或直接失败。
 class _FakeSource {
   _FakeSource({this.html = '', this.fail = false, this.order});
@@ -236,6 +269,93 @@ void main() {
       expect(result.candidates.map((e) => e.tid), <String>['2', '3']);
       expect(result.rulesRun, 2);
       expect(result.rulesFailed, 0);
+    });
+
+    test('翻页：第 2 页才有的漏项也收进来，末页没有下一页就不再发请求', () async {
+      final searcher = _PagedSearcher(<List<ForumSearchItem>>[
+        <ForumSearchItem>[_item('1', '第1话')],
+        <ForumSearchItem>[_item('2', '第2话')],
+      ]);
+      final checker = ForumCollectionUpdateChecker(searcher: searcher);
+      final c = Collection(
+        id: 'c1',
+        name: '甲',
+        groups: const <CollectionGroup>[
+          CollectionGroup(
+            id: 'g1',
+            name: '正篇',
+            entries: <CollectionEntry>[
+              CollectionEntry(tid: '1', title: '第1话'),
+            ],
+          ),
+        ],
+        updateRules: const <UpdateRule>[UpdateRule(keyword: '甲')],
+      );
+
+      final result = await checker.check(c);
+
+      expect(searcher.requested, <int>[1, 2], reason: '第 2 页是末页，不再请求第 3 页');
+      expect(result.candidates.map((e) => e.tid), <String>['2'],
+          reason: '第 1 页全是已收录的，漏项在第 2 页');
+      expect(result.rulesFailed, 0);
+    });
+
+    test('翻页：最多 5 页，页面一直有下一页也不越过上限', () async {
+      final searcher = _PagedSearcher(<List<ForumSearchItem>>[
+        for (var i = 1; i <= 8; i++) <ForumSearchItem>[_item('$i', '第$i话')],
+      ]);
+      final checker = ForumCollectionUpdateChecker(searcher: searcher);
+
+      final result = await checker.check(
+        _collection(rules: const <UpdateRule>[UpdateRule(keyword: '甲')]),
+      );
+
+      expect(searcher.requested, <int>[1, 2, 3, 4, 5]);
+      expect(result.candidates.length, kCollectionUpdateMaxPages);
+    });
+
+    test('翻页：第 2 页被拦，第 1 页的候选照用，规则记一次失败', () async {
+      final searcher = _PagedSearcher(
+        <List<ForumSearchItem>>[
+          <ForumSearchItem>[_item('1', '第1话')],
+          <ForumSearchItem>[_item('2', '第2话')],
+          <ForumSearchItem>[_item('3', '第3话')],
+        ],
+        failOnPage: 2,
+      );
+      final checker = ForumCollectionUpdateChecker(searcher: searcher);
+
+      final result = await checker.check(
+        _collection(rules: const <UpdateRule>[UpdateRule(keyword: '甲')]),
+      );
+
+      expect(searcher.requested, <int>[1, 2], reason: '失败后不再翻第 3 页');
+      expect(result.candidates.map((e) => e.tid), <String>['1'],
+          reason: '半路被拦不该把已收下的候选一起丢掉');
+      expect(result.rulesFailed, 1);
+      expect(result.errorCode, isNull, reason: '有候选就不报错，界面照常列候选');
+    });
+
+    test('取消闸：要求停之后不再翻页、也不起下一条规则', () async {
+      final searcher = _PagedSearcher(<List<ForumSearchItem>>[
+        <ForumSearchItem>[_item('1', '第1话')],
+        <ForumSearchItem>[_item('2', '第2话')],
+        <ForumSearchItem>[_item('3', '第3话')],
+      ]);
+      final checker = ForumCollectionUpdateChecker(searcher: searcher);
+
+      final result = await checker.check(
+        _collection(rules: const <UpdateRule>[
+          UpdateRule(keyword: '甲'),
+          UpdateRule(keyword: '乙'),
+        ]),
+        // 收到第 1 页就算「用户已经放弃」
+        shouldStop: () => searcher.requested.isNotEmpty,
+      );
+
+      expect(searcher.requested, <int>[1], reason: '第 1 页之后不再发请求');
+      expect(searcher.started, <String>['甲'], reason: '也不起下一条规则');
+      expect(result.candidates.map((e) => e.tid), <String>['1']);
     });
 
     test('进度回调每条规则一次，最后一次的 done 等于总条数', () async {

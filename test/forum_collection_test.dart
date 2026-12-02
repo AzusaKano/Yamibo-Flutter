@@ -585,12 +585,21 @@ void main() {
       expect(plain.apply('a', 0), '8');
     });
 
-    test('参考图式拼接：模板不含 {n} 时按数字位置前后拼', () {
-      const after = CollectionRenameRule(replacement: '第话');
-      expect(after.apply('旧', 0), '第话1');
-      const before =
-          CollectionRenameRule(replacement: '第话', numberBefore: true);
-      expect(before.apply('旧', 0), '1第话');
+    test('整名替换不含 {n}：整批同名，不拼序号', () {
+      const fixed = CollectionRenameRule(replacement: '第话');
+      expect(fixed.apply('旧', 0), '第话');
+      expect(fixed.apply('另一个名字', 5), '第话', reason: '不含 {n} 就不编号');
+      // 保留原名再前后补号走正则通道，不再有单独的位置控件
+      const before = CollectionRenameRule(
+        pattern: r'^(.*)$',
+        replacement: r'{n}$1',
+      );
+      expect(before.apply('第7话 转', 0), '1第7话 转');
+      const after = CollectionRenameRule(
+        pattern: r'^(.*)$',
+        replacement: r'$1{n}',
+      );
+      expect(after.apply('第7话 转', 0), '第7话 转1');
     });
 
     test('正则替换：捕获组与 {n} 同时可用', () {
@@ -627,7 +636,7 @@ void main() {
       expect(rule.apply('a', 0), '第1话');
     });
 
-    test('递减也遵守补零与数字位置', () {
+    test('递减也遵守补零', () {
       const padded = CollectionRenameRule(
         replacement: '第{n}话',
         padWidth: 2,
@@ -636,7 +645,7 @@ void main() {
       expect(padded.apply('x', 0, total: 3), '第03话');
 
       const tail = CollectionRenameRule(
-        replacement: '卷',
+        replacement: '卷{n}',
         descending: true,
       );
       expect(tail.apply('x', 0, total: 3), '卷3');
@@ -912,24 +921,45 @@ void main() {
   });
 
   group('改名预设与预览', () {
-    test('预设能直接套用：第N话 / 补零 / 第N章 / 纯编号', () {
+    test('修剪型预设：只留第N话 / 去掉话号 / 去掉【】前缀', () {
+      CollectionRenamePreset preset(String label) =>
+          kCollectionRenamePresets.firstWhere((p) => p.label == label);
+
+      // 只留第N话：去掉标签与尾注，话号原值保留（不重编号）
+      final keep = preset('只留第N话').rule;
+      expect(keep.apply('【汉化组】若能成为你 第7话 转', 0), '第7话');
+      expect(keep.apply('「书名」第12話　完', 3), '第12話', reason: '序号不参与');
+      expect(keep.apply('第03话', 5), '第03话', reason: '原补零写法照旧');
+      expect(keep.apply('【第8话】某某', 1), '第8话', reason: '方括号一起吃掉');
+      expect(keep.apply('序章', 2), '序章', reason: '没有话号就原样不动');
+
+      expect(preset('去掉话号').rule.apply('作品名 第7话', 0), '作品名');
+      expect(preset('去掉【】前缀').rule.apply('【和菓子】第7话', 0), '第7话');
+    });
+
+    test('加缀型预设：原名一字不动，前后补号', () {
+      CollectionRenamePreset preset(String label) =>
+          kCollectionRenamePresets.firstWhere((p) => p.label == label);
+
+      final before = preset('前面加序号').rule;
+      expect(before.apply('第7话 转', 0), '1第7话 转');
+      expect(before.apply('第7话 转', 9), '10第7话 转');
+
+      final after = preset('后面加序号').rule;
+      expect(after.apply('第7话 转', 0), '第7话 转1');
+      expect(after.apply('第7话 转', 9), '第7话 转10');
+    });
+
+    test('覆盖型预设：第N话 / 纯编号（补零靠开始数字的写法）', () {
       CollectionRenamePreset preset(String label) =>
           kCollectionRenamePresets.firstWhere((p) => p.label == label);
 
       expect(preset('第N话').rule.apply('第7话', 0), '第1话');
-      expect(preset('第NN话（补零）').rule.apply('第7话', 0), '第01话');
-      expect(preset('第NN话（补零）').rule.apply('第7话', 11), '第12话');
-      expect(preset('第N章').rule.apply('第3章', 4), '第5章');
       expect(preset('纯编号').rule.apply('第7话', 0), '1');
       expect(preset('纯编号').startText, '1');
-    });
-
-    test('预设里的删除型：去【】前缀、去话号', () {
-      CollectionRenamePreset preset(String label) =>
-          kCollectionRenamePresets.firstWhere((p) => p.label == label);
-
-      expect(preset('去掉【】前缀').rule.apply('【和菓子】第7话', 0), '第7话');
-      expect(preset('去掉话号').rule.apply('作品名 第7话', 0), '作品名');
+      // 补零不需要单独预设：开始数字写 01 即可
+      const padded = CollectionRenameRule(replacement: '第{n}话', padWidth: 2);
+      expect(padded.apply('第7话', 0), '第01话');
     });
 
     test('只删不换也算可用（替换为空但有匹配段）', () {

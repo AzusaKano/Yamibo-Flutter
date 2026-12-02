@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:io';
 
@@ -83,14 +84,12 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
   final pattern = TextEditingController();
   final replacement = TextEditingController();
   final start = TextEditingController(text: '1');
-  var numberBefore = false;
   var descending = false;
 
   CollectionRenameRule ruleOf() => CollectionRenameRule(
         pattern: pattern.text.trim(),
         replacement: replacement.text,
         startNumber: int.tryParse(start.text.trim()) ?? 1,
-        numberBefore: numberBefore,
         // 补零宽度取「开始数字」框里键入的字符数：写 01 就得到 01、02。
         padWidth: start.text.replaceAll(RegExp(r'[^0-9]'), '').length,
         descending: descending,
@@ -101,6 +100,10 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
         final rule = ruleOf();
+        // 序号在哪些规则下真的参与：整名替换（匹配为空），或替换模板里写了 {n}。
+        // 填了正则又不含 {n} 时只做字面替换，序号、补零、方向全都不生效。
+        final numbering =
+            pattern.text.trim().isEmpty || replacement.text.contains('{n}');
         final preview = samples.isEmpty
             ? ''
             : ymRenamePreviewLine(samples.first, rule, total: count);
@@ -168,6 +171,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
               child: YmSheetInput(
                 controller: start,
                 hint: '1',
+                enabled: numbering,
                 onChanged: (_) => setState(() {}),
               ),
             ),
@@ -189,32 +193,8 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
                       pressKind: YmPressKind.solid,
                       label: down ? '递减' : '递增',
                       active: descending == down,
+                      enabled: numbering,
                       onTap: () => setState(() => descending = down),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(
-                children: [
-                  Text(
-                    '数字位置',
-                    style: TextStyle(
-                      fontSize: YmFont.small12,
-                      color: YmScope.of(ctx).colors.text2,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  for (final before in <bool>[true, false]) ...[
-                    YmChip(
-                      style: YmChipStyle.line,
-                      pressKind: YmPressKind.solid,
-                      label: before ? '名称之前' : '名称之后',
-                      active: numberBefore == before,
-                      onTap: () => setState(() => numberBefore = before),
                     ),
                     const SizedBox(width: 8),
                   ],
@@ -326,6 +306,7 @@ class YmSheetInput extends StatelessWidget {
     this.minLines,
     this.onChanged,
     this.autofocus = true,
+    this.enabled = true,
   });
 
   final TextEditingController controller;
@@ -337,6 +318,9 @@ class YmSheetInput extends StatelessWidget {
   /// 弹层里是唯一输入项，默认抢焦点；页面里同款输入框并排多个时要关掉。
   final bool autofocus;
 
+  /// 禁用：不可编辑、文案退到 `text3`。用于「当前规则用不到这一项」。
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     final c = YmScope.of(context).colors;
@@ -346,14 +330,19 @@ class YmSheetInput extends StatelessWidget {
     final multiline = maxLines > 1;
     final field = TextField(
       controller: controller,
-      autofocus: autofocus,
+      autofocus: autofocus && enabled,
+      enabled: enabled,
       maxLines: maxLines,
       minLines: minLines,
       onChanged: onChanged,
       textInputAction:
           multiline ? TextInputAction.newline : TextInputAction.done,
       textAlignVertical: multiline ? TextAlignVertical.top : null,
-      style: TextStyle(fontSize: YmFont.body14, height: 1.3, color: c.text),
+      style: TextStyle(
+        fontSize: YmFont.body14,
+        height: 1.3,
+        color: enabled ? c.text : c.text3,
+      ),
       cursorColor: c.brandInk,
       decoration: InputDecoration(
         isDense: true,
@@ -616,11 +605,140 @@ Future<String?> showCollectionTargetGroupSheet(
   );
 }
 
+/* --------------------------- 检查更新：进行中 --------------------------- */
+
+/// 检查进行中的弹层：这一轮检查在弹层里跑，进度与取消都在这儿。
+///
+/// 返回本轮结果；用户放弃则返回 null（调用方不能把它当成「已是最新」）。
+/// 弹层盖住合集页，检查期间点不到下面的东西；点空白与系统返回都不直接关，
+/// 一律先问一句「放弃检查？」——那一问就是唯一的出口。
+Future<CollectionUpdateResult?> showCollectionUpdateProgressSheet(
+  BuildContext context, {
+  required Collection collection,
+  required CollectionUpdateChecker checker,
+}) {
+  return showYmSheet<CollectionUpdateResult>(
+    context,
+    builder: (_) => _CheckingSheet(collection: collection, checker: checker),
+  );
+}
+
+class _CheckingSheet extends StatefulWidget {
+  const _CheckingSheet({required this.collection, required this.checker});
+
+  final Collection collection;
+  final CollectionUpdateChecker checker;
+
+  @override
+  State<_CheckingSheet> createState() => _CheckingSheetState();
+}
+
+class _CheckingSheetState extends State<_CheckingSheet> {
+  late int _total = widget.collection.updateRules.length +
+      (widget.collection.updateSourceTid.trim().isEmpty ? 0 : 1);
+  int _done = 0;
+
+  /// 用户已经决定放弃：检查器下一次查这个闸就收工，结果不再回传。
+  bool _cancelled = false;
+
+  /// 检查跑完时「放弃检查？」正开着：等那一问收场再关弹层。
+  /// 否则 `pop` 会关掉最上面那层确认框，弹层反而留在原地。
+  bool _asking = false;
+  bool _finished = false;
+  CollectionUpdateResult? _result;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    CollectionUpdateResult result;
+    try {
+      result = await widget.checker.check(
+        widget.collection,
+        onProgress: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _done = done;
+            _total = total;
+          });
+        },
+        shouldStop: () => _cancelled,
+      );
+    } catch (_) {
+      // 检查器自己吞掉每条规则 / 来源的失败，走到这里是意料之外的情况。
+      // 关掉弹层按「没拿到结果」处理（不写数据、不下结论），别把用户困在弹层里。
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    if (!mounted) return;
+    _result = result;
+    _finished = true;
+    if (_cancelled || _asking) return;
+    Navigator.of(context).pop(result);
+  }
+
+  Future<void> _askCancel() async {
+    if (_cancelled || _asking) return;
+    _asking = true;
+    final ok = await showYmConfirm(
+      context,
+      title: '放弃检查？',
+      confirmText: '放弃',
+      cancelText: '取消',
+      danger: true,
+    );
+    _asking = false;
+    if (!mounted) return;
+    if (ok == true) {
+      _cancelled = true;
+      Navigator.of(context).pop();
+      return;
+    }
+    // 不放弃：检查若已经在确认框开着时跑完，这时候才关弹层、把结果交回去。
+    if (_finished) Navigator.of(context).pop(_result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_askCancel());
+      },
+      child: _SheetBody(
+        children: [
+          const YmSheetHeader(title: '检查更新', showClose: false),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(
+              '正在检查 ${_done < 1 ? 1 : _done}/$_total',
+              style: TextStyle(fontSize: YmFont.body14, color: c.text),
+            ),
+          ),
+          YmButton(
+            label: '取消',
+            kind: YmButtonKind.tint,
+            expanded: true,
+            onTap: () => unawaited(_askCancel()),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /* --------------------------- 检查更新：结果 --------------------------- */
 
 /// 检查结果：列候选、默认全勾、取消单条，确认后只加入被选中的。
 ///
 /// 返回选中的候选（取消返回 null）。写库由调用方做，弹层不碰数据。
+///
+/// 关掉弹层只有「取消」一条路：点空白、系统返回、点「取消」都先问一句
+/// 「放弃更新？」——勾好的候选不会因为一次误触就没了。
 Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
   BuildContext context,
   Collection collection,
@@ -632,73 +750,93 @@ Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
     context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
+        Future<void> askLeave() async {
+          final ok = await showYmConfirm(
+            ctx,
+            title: '放弃更新？',
+            content: '检查结果将不会保留',
+            confirmText: '放弃',
+            cancelText: '取消',
+            danger: true,
+          );
+          if (ok != true || !ctx.mounted) return;
+          Navigator.of(ctx).pop();
+        }
+
         final allPicked = picked.length == result.candidates.length;
-        return _SheetBody(
-          children: [
-            YmSheetHeader(
-              title: '发现 ${result.candidates.length} 条更新',
-              // 底部有「取消 / 加入 N 条」，头部不挂关闭钮。
-              showClose: false,
-              trailing: YmSelectAction(
-                label: allPicked ? '取消全选' : '全选',
-                kind: YmSelectActionKind.selectAll,
-                onTap: () => setState(() {
-                  if (allPicked) {
-                    picked.clear();
-                  } else {
-                    picked.addAll(result.candidates.map((c) => c.tid));
-                  }
-                }),
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) unawaited(askLeave());
+          },
+          child: _SheetBody(
+            children: [
+              YmSheetHeader(
+                title: '发现 ${result.candidates.length} 条更新',
+                // 底部有「取消 / 加入 N 条」，头部不挂关闭钮。
+                showClose: false,
+                trailing: YmSelectAction(
+                  label: allPicked ? '取消全选' : '全选',
+                  kind: YmSelectActionKind.selectAll,
+                  onTap: () => setState(() {
+                    if (allPicked) {
+                      picked.clear();
+                    } else {
+                      picked.addAll(result.candidates.map((c) => c.tid));
+                    }
+                  }),
+                ),
               ),
-            ),
-            if (result.rulesFailed > 0)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Text(
-                  '${result.rulesFailed} 条规则没跑成，可稍后再试',
-                  style: TextStyle(
-                    fontSize: YmFont.small12,
-                    color: YmScope.of(ctx).colors.text3,
+              if (result.rulesFailed > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    '${result.rulesFailed} 条规则运行失败，可稍后再试',
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      color: YmScope.of(ctx).colors.text3,
+                    ),
+                  ),
+                ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+                ),
+                child: _SheetYScroll(
+                  child: YmCardList(
+                    margin: EdgeInsets.zero,
+                    children: [
+                      for (final candidate in result.candidates)
+                        _UpdateCandidateRow(
+                          candidate: candidate,
+                          groupName: ymUpdateGroupLabel(
+                            collection,
+                            candidate.targetGroupId,
+                          ),
+                          selected: picked.contains(candidate.tid),
+                          onTap: () => setState(() {
+                            if (!picked.remove(candidate.tid)) {
+                              picked.add(candidate.tid);
+                            }
+                          }),
+                        ),
+                    ],
                   ),
                 ),
               ),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+              _SheetActions(
+                cancelText: '取消',
+                confirmText: '加入 ${picked.length} 条',
+                confirmEnabled: picked.isNotEmpty,
+                onCancel: () => unawaited(askLeave()),
+                onConfirm: () =>
+                    Navigator.of(ctx).pop(<CollectionUpdateCandidate>[
+                  for (final c in result.candidates)
+                    if (picked.contains(c.tid)) c,
+                ]),
               ),
-              child: _SheetYScroll(
-                child: YmCardList(
-                  margin: EdgeInsets.zero,
-                  children: [
-                    for (final candidate in result.candidates)
-                      _UpdateCandidateRow(
-                        candidate: candidate,
-                        groupName: ymUpdateGroupLabel(
-                          collection,
-                          candidate.targetGroupId,
-                        ),
-                        selected: picked.contains(candidate.tid),
-                        onTap: () => setState(() {
-                          if (!picked.remove(candidate.tid)) {
-                            picked.add(candidate.tid);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            _SheetActions(
-              cancelText: '取消',
-              confirmText: '加入 ${picked.length} 条',
-              confirmEnabled: picked.isNotEmpty,
-              onCancel: () => Navigator.of(ctx).pop(),
-              onConfirm: () => Navigator.of(ctx).pop(<CollectionUpdateCandidate>[
-                for (final c in result.candidates)
-                  if (picked.contains(c.tid)) c,
-              ]),
-            ),
-          ],
+            ],
+          ),
         );
       },
     ),

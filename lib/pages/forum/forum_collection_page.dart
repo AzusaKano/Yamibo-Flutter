@@ -67,10 +67,8 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
   bool _selecting = false;
   final Set<String> _selected = <String>{};
 
-  /// 检查更新：进行中时顶栏 ⋯ 换成「检查中 2/3」。
+  /// 检查更新：进行中的进度与取消都在弹层里，页面本身不再显示进度。
   bool _checking = false;
-  int _checkingDone = 0;
-  int _checkingTotal = 0;
 
   /// 60 秒连点锁的起点（0 = 没检查过）。
   int _lastCheckAt = 0;
@@ -213,26 +211,23 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
       showYmToast(context, '刚检查过，稍后再试');
       return;
     }
+    // 60 秒锁从发起算起。
     _lastCheckAt = now;
-    setState(() {
-      _checking = true;
-      _checkingDone = 0;
-      _checkingTotal = collection.updateRules.length +
-          (collection.updateSourceTid.isNotEmpty ? 1 : 0);
-    });
+    setState(() => _checking = true);
 
-    final result = await _checker.check(
-      collection,
-      onProgress: (done, total) {
-        if (!mounted) return;
-        setState(() {
-          _checkingDone = done;
-          _checkingTotal = total;
-        });
-      },
+    // 进度与取消都在弹层里：返回本轮结果，null = 用户放弃。
+    final result = await showCollectionUpdateProgressSheet(
+      context,
+      collection: collection,
+      checker: _checker,
     );
     if (!mounted) return;
     setState(() => _checking = false);
+    if (result == null) {
+      // 放弃的这一轮不算检查过：锁放掉，也不写「上次检查」，可以立刻重来。
+      _lastCheckAt = 0;
+      return;
+    }
 
     final error = result.errorCode;
     if (error != null) {
@@ -281,7 +276,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
       case 'LOGIN_REQUIRED':
         return '需要登录后才能检查更新';
       case 'WAF':
-        return '论坛正在安全验证，稍后再试';
+        return '论坛正在安全验证，约 30 秒后再试';
       case 'SEARCH_FORM':
       case 'SEARCH_LOCATION':
         return '搜索暂时不可用，稍后再试';
@@ -578,12 +573,7 @@ class _ForumCollectionPageState extends State<ForumCollectionPage> {
               YmTopBar(
                 leading: const YmBackButton(),
                 title: collection.name.isEmpty ? '未命名合集' : collection.name,
-                // 检查期间副行临时让给进度：这里报的是「正在发生什么」，
-                // 检查结束就回到「共 N 条 · 读到 X」。
-                subtitle: _checking
-                    ? '正在检查 ${_checkingDone < 1 ? 1 : _checkingDone}'
-                        '/$_checkingTotal'
-                    : summary.subtitle,
+                subtitle: summary.subtitle,
                 trailing: _selecting
                     ? YmTopBarAction(
                         label: '取消',

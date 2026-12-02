@@ -26,6 +26,7 @@ class YmChip extends StatelessWidget {
     this.trailing,
     this.expanded = false,
     this.compact = false,
+    this.enabled = true,
     required this.style,
     required this.pressKind,
   });
@@ -44,6 +45,10 @@ class YmChip extends StatelessWidget {
   /// 外观档（必填，无默认）：pill = 排序/状态实底胶囊；line = 浅底细描边的线路/类别胶囊。
   final YmChipStyle style;
 
+  /// 禁用：不响应点按、文案退到 `text3`、底色回到底板档。
+  /// 只用于「当前规则下这一项不起作用」，别拿它做权限态。
+  final bool enabled;
+
   /// 按压档（必填，无默认）。资产包 T07-01/02：胶囊不是统一档位，
   /// 由调用点按件声明；规范明确禁止 `selected ? solid : neutral` 这类回落。
   /// 本工程约定：大胶囊（排序/筛选/页内 tab）一律 solid（只缩，不换底）——资产包排序条/类别条同档。
@@ -54,11 +59,15 @@ class YmChip extends StatelessWidget {
     final colors = YmScope.of(context).colors;
     final line = style == YmChipStyle.line;
 
-    final fg = active ? Colors.white : (line ? colors.textStrong : colors.text);
-    final bg = active ? colors.brand : (line ? colors.cardLift : colors.pillsBg);
-    final edge = line
-        ? (active ? colors.brand : colors.border)
-        : Colors.transparent;
+    final fg = !enabled
+        ? colors.text3
+        : (active ? Colors.white : (line ? colors.textStrong : colors.text));
+    final bg = !enabled
+        ? (line ? colors.cardLift : colors.pillsBg)
+        : (active ? colors.brand : (line ? colors.cardLift : colors.pillsBg));
+    final edge = !enabled
+        ? colors.border
+        : (line ? (active ? colors.brand : colors.border) : Colors.transparent);
     final height = line ? 34.0 : (compact ? 34.0 : 44.0);
     final fs = line
         ? YmFont.small12
@@ -68,7 +77,8 @@ class YmChip extends StatelessWidget {
       kind: pressKind,
       baseColor: bg,
       radius: BorderRadius.circular(YmRadius.pill),
-      onTap: onTap,
+      enabled: enabled,
+      onTap: enabled ? onTap : null,
       // ⚠ 不能用 `Container(alignment: ...)`：它在**有界**约束下会撑满可用宽度，
       // 而 `Wrap` 的子项拿到的正是有界 maxWidth ⇒ 里面的胶囊会全变成整行宽。
       // 居中交给 Row 的 mainAxisAlignment。

@@ -108,7 +108,7 @@ class ForumSearchClient {
     // 挑战页会被通道识别成人话报错（WAF）；这里再兜一层空壳，别把挑战页
     // 喂给解析器（历史上「解析出来全是垃圾」就是这么来的）
     if (isForumWafChallenge(200, html)) {
-      throw YmHttpError('论坛正在安全验证，请稍后再试', code: 'WAF', status: 200);
+      throw YmHttpError('论坛正在安全验证，约 30 秒后再试', code: 'WAF', status: 200);
     }
     return parseForumSearchList(html, page: page);
   }

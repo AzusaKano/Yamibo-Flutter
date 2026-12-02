@@ -228,8 +228,12 @@ class ForumSession {
   /// WebView 的 Cookie 里，同源请求可以沿用。这是它们进罐的**唯一**通道
   /// （[absorbSetCookie] / [absorbCookieHeader] 都滤掉，服务器下发的挑战层
   /// Cookie 与已验证凭据不是一回事，见 [isWafCookie]）。
-  /// [header] 仅供测试注入；省略时读真 WebView。
-  static Future<bool> absorbWafPassFromWebview({String? header}) async {
+  /// [header] 仅供测试注入；省略时读真 WebView。[into] 非空时回填实际拿到的
+  /// 凭据名（调用方写日志用；空 = 一个都没拿到）。
+  static Future<bool> absorbWafPassFromWebview({
+    String? header,
+    List<String>? into,
+  }) async {
     try {
       final source = header ?? await YmNative.cookie('https://bbs.yamibo.com/');
       if (source.isEmpty) return false;
@@ -238,6 +242,7 @@ class ForumSession {
         final m = RegExp('$name=([^;]+)').firstMatch(source);
         if (m != null) {
           _jar[name] = m.group(1)!;
+          into?.add(name);
           got = true;
         }
       }

@@ -3,8 +3,10 @@
 /// 能力边界（别扩大）：
 /// - 只有手动触发，没有后台、没有定时、没有进入合集自动跑；
 /// - 判新只有一个判据：`tid` 不在合集已有 tid 集合里 + 规则过滤通过。
-///   不看发布时间（搜索结果第 1 页已是最新倒序，够用）；
-/// - 只取搜索结果第 1 页，不翻页；
+///   不看发布时间（站点默认排序是越往后越旧）；多翻几页只提高漏收的召回，
+///   不改变判据，也不引入时间窗口；
+/// - 每条规则最多翻 [kCollectionUpdateMaxPages] 页，到末页提前停；第 N 页失败只停
+///   这条规则，已经收下的候选照用（不整条丢掉）；
 /// - 检查不写库：先返回候选，用户在结果弹层里勾完，才由
 ///   [applyUpdateCandidates] 落进分组；
 /// - 不给新条目探活：帖子被删要等用户点进详情才由既有失效判定发现。
@@ -23,6 +25,13 @@ import 'forum_collection_source.dart';
 import 'forum_external_source.dart';
 import 'forum_models.dart';
 import 'forum_search.dart';
+
+/// 一条规则最多翻几页搜索结果。
+///
+/// 第 1 页只有 20 条，命中很多的规则（长篇连载、通用关键词）会把真正没收录的
+/// 旧帖挤到后面。翻页走同一个 `searchid`，不重新发起搜索，只受论坛通道的
+/// 400ms 单车道约束（搜索页那层 10.5 秒冷却不适用）。5 页 = 最多 100 条。
+const int kCollectionUpdateMaxPages = 5;
 
 /// 一条待加入的候选。
 class CollectionUpdateCandidate {
@@ -108,9 +117,13 @@ class ForumSearchSearcher implements CollectionUpdateSearcher {
 
 abstract class CollectionUpdateChecker {
   /// [collection] 没有规则时**一个请求都不发**，直接返回空结果。
+  ///
+  /// [shouldStop] 返回 true 时不再发起新的请求（每条规则开始前、每一页请求前各查
+  /// 一次），已收下的候选随结果一起返回；调用方若在取消，直接丢掉这份结果。
   Future<CollectionUpdateResult> check(
     Collection collection, {
     void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
   });
 }
 
@@ -142,11 +155,14 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
   Future<CollectionUpdateResult> check(
     Collection collection, {
     void Function(int done, int total)? onProgress,
+    bool Function()? shouldStop,
   }) async {
     final rules = collection.updateRules;
     final sourceTid = collection.updateSourceTid.trim();
     final hasSource = sourceTid.isNotEmpty;
     if (rules.isEmpty && !hasSource) return const CollectionUpdateResult();
+    bool stop() => shouldStop?.call() ?? false;
+    if (stop()) return const CollectionUpdateResult();
 
     final total = rules.length + (hasSource ? 1 : 0);
     final known = <String>{for (final e in collection.flatEntries) e.tid};
@@ -203,14 +219,35 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
     }
 
     for (var i = 0; i < rules.length; i++) {
+      if (stop()) break;
       final rule = rules[i];
       onProgress?.call(done + i + 1, total);
+      final missing =
+          rule.targetGroupId != null && !groupIds.contains(rule.targetGroupId);
+      final ForumSearchSession session;
       try {
-        final session = await _searcher.start(rule.keyword);
-        final page1 = await _searcher.page(session, 1);
-        final missing =
-            rule.targetGroupId != null && !groupIds.contains(rule.targetGroupId);
-        for (final item in page1.items) {
+        session = await _searcher.start(rule.keyword);
+      } catch (error) {
+        // 单条规则失败（WAF / 登录失效 / 表单抓不到 / 网络）不打断后续规则。
+        rulesFailed++;
+        failed++;
+        firstError ??= _errorCodeOf(error);
+        continue;
+      }
+      for (var page = 1; page <= kCollectionUpdateMaxPages; page++) {
+        if (stop()) break;
+        final ForumSearchResults results;
+        try {
+          results = await _searcher.page(session, page);
+        } catch (error) {
+          // 翻到第 N 页失败：这条规则到此为止，**已经收下的候选照用**——
+          // 半路被拦不该把前面几页的成果一起丢掉。
+          rulesFailed++;
+          failed++;
+          firstError ??= _errorCodeOf(error);
+          break;
+        }
+        for (final item in results.items) {
           if (item.tid.isEmpty) continue;
           // 一条 tid 只归第一条命中它的规则：后面的规则跳过已认领的。
           if (known.contains(item.tid) || claimed.contains(item.tid)) continue;
@@ -228,11 +265,8 @@ class ForumCollectionUpdateChecker implements CollectionUpdateChecker {
             targetMissing: missing,
           ));
         }
-      } catch (error) {
-        // 单条规则失败（WAF / 登录失效 / 表单抓不到 / 网络）不打断后续规则。
-        rulesFailed++;
-        failed++;
-        firstError ??= _errorCodeOf(error);
+        // 末页没有「下一页」就不用再发请求了，不必凑满页数上限。
+        if (!results.hasNext) break;
       }
     }
 

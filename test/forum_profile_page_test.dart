@@ -211,7 +211,7 @@ void main() {
   });
 
   testWidgets('WAF：只出「去验证」，不出「重试」', (tester) async {
-    stubPaged(profileError: YmHttpError('论坛正在安全验证，请稍后再试', code: 'WAF'));
+    stubPaged(profileError: YmHttpError('论坛正在安全验证，约 30 秒后再试', code: 'WAF'));
     await pump(tester, const ForumProfilePage(uid: '555555'));
 
     expect(find.text('去验证'), findsOneWidget);

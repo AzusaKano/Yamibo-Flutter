@@ -3,12 +3,12 @@ import 'forum_collection.dart';
 /// 批量重命名规则：正则匹配 + 替换模板，模板里可用 `{n}` 表序号、
 /// 用 `$1` / `${1}` 表正则捕获组。
 ///
-/// 三种用法：
+/// 两种用法：
 /// - **正则替换**（[pattern] 非空）：对名字做正则全量替换，模板里的 `{n}` 展开成序号。
-///   例：`第(\d+)话` → `第{n}话`，把选中项按顺序重编号。
-/// - **整名重设**（[pattern] 为空，模板含 `{n}`）：`第{n}话` 直接成为新名字。
-/// - **参考图式拼接**（[pattern] 为空，模板不含 `{n}`）：模板当固定名称，
-///   序号按 [numberBefore] 拼在名字之前或之后。
+///   例：`第(\d+)话` → `第{n}话`，把选中项按顺序重编号；替换里不写 `{n}` 就只改字面、
+///   号码一位都不动。要「保留原名、前后补号」时用 `^(.*)$` 抓整名再拼 `{n}`。
+/// - **整名重设**（[pattern] 为空）：模板直接成为新名字。含 `{n}` 就逐条编号，
+///   不含就是整批同一个名字。
 ///
 /// 序号宽度跟着 [startNumber] 的写法走：写 `1` 得 1、2、3；写 `01` 得 01、02、03。
 class CollectionRenameRule {
@@ -16,21 +16,17 @@ class CollectionRenameRule {
     this.pattern = '',
     this.replacement = '',
     this.startNumber = 1,
-    this.numberBefore = false,
     this.padWidth = 0,
     this.descending = false,
   });
 
-  /// 正则表达式，空串 = 不做匹配、走「整名」两种用法。
+  /// 正则表达式，空串 = 不做匹配、整条名字换成 [replacement]。
   final String pattern;
 
   /// 替换模板。支持 `{n}`（序号）与正则捕获组。
   final String replacement;
 
   final int startNumber;
-
-  /// 序号拼在名字之前（`1第话`）还是之后（`第话1`）。仅在拼接用法里生效。
-  final bool numberBefore;
 
   /// 序号最小位数（补零）。0 = 跟 [startNumber] 的位数走。
   /// 界面把「开始数字」框里键入的字符数传进来，所以写 `01` 就得到 01、02。
@@ -80,10 +76,7 @@ class CollectionRenameRule {
   String _applyAt(String name, int slot) {
     final n = numberText(slot);
     if (pattern.isEmpty) {
-      if (replacement.contains('{n}')) {
-        return replacement.replaceAll('{n}', n);
-      }
-      return numberBefore ? '$n$replacement' : '$replacement$n';
+      return replacement.replaceAll('{n}', n);
     }
     // Dart 的 replaceAll 不认 $1，必须走 replaceAllMapped 自己展开捕获组。
     final re = RegExp(pattern);
@@ -141,35 +134,46 @@ class CollectionRenamePreset {
       .padLeft(padWidth > 0 ? padWidth : startNumber.toString().length, '0');
 }
 
-/// 预设清单分两类：
-/// - **覆盖型**（第N话 / 补零 / 第N章 / 纯编号）：不带匹配式，整条名字换成模板，
-///   这是「我来给这部合集统一命名」的主用途；
-/// - **修剪型**（去【】前缀 / 去话号）：必须带匹配式，只删掉名字里的某一段。
+/// 预设清单分三类，顺序即常用度：
+/// - **修剪型**（保留原有内容，只处理话号与前缀）：带匹配式、替换里不带 `{n}`，
+///   所以不重编号——原名里的话号原值留着；
+/// - **加缀型**（保留原名，前后补号）：`^(.*)$` 抓住整个原名，再拼 `{n}`；
+/// - **覆盖型**（整名换掉）：不带匹配式，这是「我来给这部合集统一命名」的用法，
+///   会丢掉原标题里的其它内容，所以排在最后。
 const List<CollectionRenamePreset> kCollectionRenamePresets = <CollectionRenamePreset>[
+  // 修剪型：话号原值保留，不重编号
   CollectionRenamePreset(
-    label: '第N话',
-    replacement: '第{n}话',
+    label: '只留第N话',
+    pattern: r'^.*?(第\s*[0-9０-９]+\s*[话話]).*$',
+    replacement: r'$1',
   ),
   CollectionRenamePreset(
-    label: '第NN话（补零）',
-    replacement: '第{n}话',
-    padWidth: 2,
-  ),
-  CollectionRenamePreset(
-    label: '第N章',
-    replacement: '第{n}章',
-  ),
-  CollectionRenamePreset(
-    label: '纯编号',
-    replacement: '{n}',
+    label: '去掉话号',
+    pattern: r'\s*第\s*\d+\s*话',
   ),
   CollectionRenamePreset(
     label: '去掉【】前缀',
     pattern: r'^\s*[\[【][^\]】]*[\]】]\s*',
   ),
+  // 加缀型：原名一字不动，只是前面 / 后面多个号
   CollectionRenamePreset(
-    label: '去掉话号',
-    pattern: r'\s*第\s*\d+\s*话',
+    label: '前面加序号',
+    pattern: r'^(.*)$',
+    replacement: r'{n}$1',
+  ),
+  CollectionRenamePreset(
+    label: '后面加序号',
+    pattern: r'^(.*)$',
+    replacement: r'$1{n}',
+  ),
+  // 覆盖型：整名换掉（补零不单独开预设：开始数字填 01 就是补零）
+  CollectionRenamePreset(
+    label: '第N话',
+    replacement: '第{n}话',
+  ),
+  CollectionRenamePreset(
+    label: '纯编号',
+    replacement: '{n}',
   ),
 ];
 
