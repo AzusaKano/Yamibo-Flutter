@@ -65,6 +65,12 @@ class Harness {
     m.update(focal: focal, delta: Offset(dx, dy), pointerCount: 1);
   }
 
+  /// 带指针数的位移（两指捏合时用）。
+  void dragWith(int pointers, double dx, {double dy = 0}) {
+    focal += Offset(dx, dy);
+    m.update(focal: focal, delta: Offset(dx, dy), pointerCount: pointers);
+  }
+
   /// 一帧一帧把弹簧推完（测试里的 pumpAndSettle 对自持弹簧没有意义）。
   void settleFrames({int max = 240}) {
     for (var i = 0; i < max && m.animating; i++) {
@@ -187,8 +193,7 @@ void main() {
     expect(h.m.closeDrag, 0);
   });
 
-  test('定轴：竖向要赢够倍数才算竖，斜划不被误判', () {
-    // 32 横 / 43 竖（1.34 倍）：纯比大小算竖，1.4 倍门槛算横。
+  test('定轴：竖向要赢够倍数才算竖，斜划不被误判', () {    // 32 横 / 43 竖（1.34 倍）：纯比大小算竖，1.4 倍门槛算横。
     final plain = Harness(verticalCloses: true);
     plain.drag(-32, dy: 43);
     expect(plain.m.axis, YmTurnAxis.vertical, reason: '1.0 时竖向位移大就算竖');
@@ -199,5 +204,30 @@ void main() {
     expect(slanted.m.axis, YmTurnAxis.horizontal, reason: '没赢够 1.4 倍就按横向翻页');
     expect(slanted.m.closeDrag, 0, reason: '不落进关闭通道');
     expect(slanted.m.drag, -32);
+  });
+
+  test('捏合松手：本手见过两指，就不按抬指速度翻页', () {
+    // 从 1x 开始捏合：起手快照 zoomed 为 false，位移为 0，抬指速度朝下一页。
+    final h = Harness();
+    h.dragWith(2, -30);
+    h.dragWith(2, -30);
+    h.m.end(velocity: const Offset(-1200, 0));
+    expect(h.m.committedDelta, 0, reason: '两指外扩的抬指速度不许当甩动');
+    expect(h.m.animating, isFalse, reason: '没有弹簧要跑');
+    expect(h.m.phase, YmTurnPhase.idle);
+    expect(h.m.axis, YmTurnAxis.none);
+  });
+
+  test('捏合松手：中等速度也不弹回，位移恒为 0（不抖）', () {
+    final h = Harness();
+    h.dragWith(2, -30);
+    h.dragWith(2, -30);
+    h.m.end(velocity: const Offset(300, 0));
+    expect(h.m.animating, isFalse, reason: '速度不够翻页时也不许起回弹弹簧');
+    for (var i = 0; i < 30; i++) {
+      h.m.advance(1 / 60);
+      expect(h.m.drag, 0, reason: '第 ${i + 1} 帧：位移应恒为 0');
+    }
+    expect(h.m.phase, YmTurnPhase.idle);
   });
 }

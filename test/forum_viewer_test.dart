@@ -249,4 +249,29 @@ void main() {
     await g.up();
     await tester.pumpAndSettle();
   });
+
+  testWidgets('捏合放大松手：不翻页、倍率不被拍回 1x', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+
+    final a = await tester.startGesture(const Offset(150, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    final b = await tester.startGesture(const Offset(210, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    // 两指向外各走 60px：跨度 60 → 180，约 3x
+    for (var i = 0; i < 6; i++) {
+      await a.moveBy(const Offset(-10, 0));
+      await b.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    await b.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(state.debugIndex, 3, reason: '捏合松手不该翻页');
+    expect(state.debugScale, greaterThan(1.5), reason: '放大后的倍率不许被拍回 1x');
+    expect(find.byType(ForumImageViewer), findsOneWidget);
+  });
 }

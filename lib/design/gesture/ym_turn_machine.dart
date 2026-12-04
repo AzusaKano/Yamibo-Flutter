@@ -112,6 +112,9 @@ class YmTurnMachine {
   bool _edgeDecided = false;
   bool _turnDrag = false;
 
+  /// 本手出现过第二根手指（捏合）。见 [end] 开头的守卫。
+  bool _sawMultiPointer = false;
+
   /* -------------------------------- 入口 --------------------------------- */
 
   /// 起手。[edgeDir] 由宿主算（+1 下一页 / −1 上一页 / 0 无）：只有放大态、
@@ -153,6 +156,7 @@ class YmTurnMachine {
     _canScrollV = canScrollV;
     _edgeResistance = edgeResistance;
     _axisDominance = axisDominance;
+    _sawMultiPointer = pointerCount > 1;
     _viewport = viewport;
     _startFocal = focal;
   }
@@ -166,6 +170,9 @@ class YmTurnMachine {
     _canceled = false;
     _settled = false;
     final w = _viewport.width;
+    // 只要这一手出现过第二根手指，松手时就不许把它当成「单指甩动」判翻页/关闭：
+    // 两指外扩的抬指速度轻松上千，而翻页只认速度不看位移。
+    if (pointerCount > 1) _sawMultiPointer = true;
 
     // 半路变捏合：这一轮位移作废（翻页/关闭都放弃），交宿主去缩放。
     if (pointerCount > 1 && (drag != 0 || closeDrag != 0 || _turnDrag)) {
@@ -254,6 +261,21 @@ class YmTurnMachine {
     _canceled = false;
     final w = _viewport.width;
     final threshold = w * feel.turnDistanceRatio;
+
+    // 捏合（本手见过两指）松手：不判位移、也不判速度，位移与缩放全交宿主。
+    // 否则从 1x 开始捏合时 [begin] 记下的 zoomed 快照是 false，会一路落到横向
+    // 判定；位移为 0 但抬指速度上千，直接判成翻页。
+    if (_sawMultiPointer) {
+      _sawMultiPointer = false;
+      drag = 0;
+      closeDrag = 0;
+      _turnDrag = false;
+      _edgeDir = 0;
+      _edgeDecided = false;
+      phase = YmTurnPhase.idle;
+      axis = YmTurnAxis.none;
+      return;
+    }
 
     // 放大态第二滑的收尾：够阈值或朝外甩得够快就翻，否则弹回。
     if (_turnDrag) {
@@ -374,6 +396,7 @@ class YmTurnMachine {
     _turnDrag = false;
     _edgeDir = 0;
     _edgeDecided = false;
+    _sawMultiPointer = false;
     axis = YmTurnAxis.none;
     phase = YmTurnPhase.idle;
     _settled = false;
