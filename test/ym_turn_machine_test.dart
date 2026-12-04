@@ -1,0 +1,186 @@
+// 翻页状态机（`lib/design/gesture/ym_turn_machine.dart`）的纯逻辑测试。
+//
+// 不建 widget 树：状态机不持 context / 不 setState，位移与弹簧都是纯计算，
+// 直接 begin → update → end → advance 就能把四条契约钉死：
+// 「决定即提交」「flush 结算」「速度方向」「阈值边界」「边界阻尼」「二段式」。
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/design/gesture/ym_turn_machine.dart';
+
+const Size viewport = Size(400, 800);
+
+/// 一台机器 + 一根手指（focal 自己累计，和真机 ScaleUpdateDetails 同口径）。
+class Harness {
+  Harness({
+    this.canPrev = true,
+    this.canNext = true,
+    this.zoomed = false,
+    this.edgeDir = 0,
+    this.verticalCloses = false,
+    this.reverseX = false,
+    this.canScrollV = false,
+    this.edgeResistance = 1,
+  }) {
+    restart();
+  }
+
+  final bool canPrev;
+  final bool canNext;
+  final bool zoomed;
+  final int edgeDir;
+  final bool verticalCloses;
+  final bool reverseX;
+  final bool canScrollV;
+  final double edgeResistance;
+
+  final YmTurnMachine m = YmTurnMachine();
+  Offset focal = viewport.center(Offset.zero);
+
+  /// 新手势落下（等价宿主的 `_onScaleStart`：先 flush 再 begin）。
+  void restart() {
+    m.flush();
+    focal = viewport.center(Offset.zero);
+    m.begin(
+      pointerCount: 1,
+      focal: focal,
+      viewport: viewport,
+      zoomed: zoomed,
+      scale: 1,
+      canTurnPrev: canPrev,
+      canTurnNext: canNext,
+      edgeDir: edgeDir,
+      verticalCloses: verticalCloses,
+      reverseX: reverseX,
+      canScrollV: canScrollV,
+      edgeResistance: edgeResistance,
+    );
+  }
+
+  void drag(double dx, {double dy = 0}) {
+    focal += Offset(dx, dy);
+    m.update(focal: focal, delta: Offset(dx, dy), pointerCount: 1);
+  }
+
+  /// 一帧一帧把弹簧推完（测试里的 pumpAndSettle 对自持弹簧没有意义）。
+  void settleFrames({int max = 240}) {
+    for (var i = 0; i < max && m.animating; i++) {
+      m.advance(1 / 60);
+    }
+  }
+}
+
+void main() {
+  test('flush：决定翻页后立刻结算，页码差值写定且位移归零', () {
+    final h = Harness();
+    h.drag(-200);
+    h.m.end(velocity: Offset.zero);
+    expect(h.m.phase, YmTurnPhase.turning, reason: '过阈值即进入转场');
+    expect(h.m.committedDelta, 1, reason: '决定即提交，不等动画跑完');
+    expect(h.m.drag, isNot(0), reason: '动画还没跑，位移仍在途中');
+
+    h.m.flush();
+    expect(h.m.drag, 0);
+    expect(h.m.phase, YmTurnPhase.idle);
+    expect(h.m.animating, isFalse, reason: 'flush 必须把弹簧停掉');
+    expect(h.m.takeCommitted(), 1, reason: '增量保留给宿主取走');
+    expect(h.m.committedDelta, 0, reason: '取走即清');
+  });
+
+  test('速度承接：位移近零时，甩动方向决定翻哪一页，弹簧朝同侧走', () {
+    final forward = Harness();
+    forward.m.end(velocity: const Offset(-1200, 0));
+    expect(forward.m.committedDelta, 1, reason: '向左甩 = 下一页');
+    expect(forward.m.phase, YmTurnPhase.turning);
+    forward.m.advance(0.05);
+    expect(forward.m.drag, lessThan(0), reason: '弹簧目标在 −屏宽');
+
+    final back = Harness();
+    back.m.end(velocity: const Offset(1200, 0));
+    expect(back.m.committedDelta, -1, reason: '向右甩 = 上一页');
+    back.m.advance(0.05);
+    expect(back.m.drag, greaterThan(0), reason: '弹簧目标在 +屏宽');
+  });
+
+  test('阈值边界：0.179 屏宽不翻、0.181 屏宽翻（turnDistanceRatio 生效）', () {
+    final under = Harness();
+    under.drag(-(viewport.width * 0.179));
+    under.m.end(velocity: Offset.zero);
+    expect(under.m.committedDelta, 0);
+    expect(under.m.phase, YmTurnPhase.settling, reason: '不过阈值走回弹');
+
+    final over = Harness();
+    over.drag(-(viewport.width * 0.181));
+    over.m.end(velocity: Offset.zero);
+    expect(over.m.committedDelta, 1);
+    expect(over.m.phase, YmTurnPhase.turning);
+  });
+
+  test('轻拽回弹不产生积压：三次反向轻拽后位移归零、页码不动', () {
+    final h = Harness();
+    for (var i = 0; i < 3; i++) {
+      h.restart();
+      h.drag(50); // 400×0.18 = 72 的阈值以内
+      h.m.end(velocity: Offset.zero);
+      expect(h.m.committedDelta, 0, reason: '第 ${i + 1} 次不该翻页');
+      h.settleFrames();
+      expect(h.m.drag, 0, reason: '回弹必须真的落回 0');
+      expect(h.m.animating, isFalse);
+      expect(h.m.settled, isTrue);
+    }
+    expect(h.m.committedDelta, 0, reason: '回弹跑完不自己翻页');
+  });
+
+  test('边界阻尼：只看本次方向，首帧就生效；不给阻尼时照旧 1:1', () {
+    final viewer = Harness(canPrev: false, edgeResistance: 0.3);
+    viewer.drag(40);
+    expect(viewer.m.drag, closeTo(12, 0.001), reason: '首图往右拉的第一次位移就带阻尼');
+    viewer.drag(-100); // 反向：不阻尼
+    expect(viewer.m.drag, closeTo(-88, 0.001), reason: '往回拖不受阻力');
+
+    final reader = Harness(canPrev: false);
+    reader.drag(40);
+    expect(reader.m.drag, 40, reason: '阅读器不启用阻尼（首末页照旧跟手）');
+  });
+
+  test('二段式：起手已顶边 + 朝外划才接管翻页', () {
+    final h = Harness(zoomed: true, edgeDir: 1);
+    h.drag(-40); // 起手先接管（超过 axisLockPx 即可，不用等过阈值）
+    expect(h.m.turnDrag, isTrue);
+    expect(h.m.drag, -40);
+    h.drag(-80); // 一共 120 > 400×0.18
+    h.m.end(velocity: Offset.zero);
+    expect(h.m.committedDelta, 1);
+  });
+
+  test('二段式：起手没顶边时横划只平移，整手都不翻页', () {
+    final h = Harness(zoomed: true);
+    h.drag(-200);
+    expect(h.m.turnDrag, isFalse);
+    expect(h.m.drag, 0, reason: '放大态位移归宿主平移，状态机不记账');
+    h.m.end(velocity: Offset.zero);
+    expect(h.m.committedDelta, 0);
+  });
+
+  test('竖划：关闭宿主过阈值给 closeRequested，不过阈值弹回', () {
+    final close = Harness(verticalCloses: true);
+    close.drag(0, dy: 200);
+    close.m.end(velocity: Offset.zero);
+    expect(close.m.takeCloseRequest(), isTrue);
+    expect(close.m.closeRequested, isFalse, reason: '取走即清');
+
+    final back = Harness(verticalCloses: true);
+    back.drag(0, dy: 60);
+    back.m.end(velocity: Offset.zero);
+    expect(back.m.closeRequested, isFalse);
+    back.settleFrames();
+    expect(back.m.closeDrag, 0);
+  });
+
+  test('纵向归宿主：不启用关闭通道时不记位移，只报轴', () {
+    final h = Harness(canScrollV: true);
+    h.drag(0, dy: 200);
+    expect(h.m.axis, YmTurnAxis.vertical);
+    expect(h.m.closeDrag, 0);
+  });
+}

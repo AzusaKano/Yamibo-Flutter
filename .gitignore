@@ -58,6 +58,7 @@
 !/test/type_weight_test.dart
 !/test/typography_test.dart
 !/test/ym_route_test.dart
+!/test/ym_turn_machine_test.dart
 
 # 显式排除（即使父目录已放行）
 /android/build/

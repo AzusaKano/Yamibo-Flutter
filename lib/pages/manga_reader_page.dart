@@ -14,7 +14,6 @@ import 'package:flutter/gestures.dart'
         ScaleGestureRecognizer,
         VelocityTracker;
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart' show Ticker;
 
@@ -26,6 +25,8 @@ import '../data/library.dart';
 import '../data/manga_prefs.dart';
 import '../data/models.dart';
 import '../data/session.dart';
+import '../design/gesture/ym_reader_geometry.dart';
+import '../design/gesture/ym_turn_machine.dart';
 import '../design/pressable.dart';
 import '../design/system_ui.dart';
 import '../design/theme.dart';
@@ -80,7 +81,6 @@ class _MangaReaderPageState extends State<MangaReaderPage>
 
   /* ----------------------------- 单页形态状态 ----------------------------- */
 
-  double _drag = 0;
   double _scale = 1;
   Offset _offset = Offset.zero;
   double _startScale = 1;
@@ -90,22 +90,21 @@ class _MangaReaderPageState extends State<MangaReaderPage>
 
   // 每页原图尺寸；续接 fitWidth 的基准矩形与缩放边界。
   final Map<int, Size> _natural = <int, Size>{};
-  int _panAxis = 0; // 单指手势定轴：0 未定 / 1 横向翻页 / 2 纵向滚动
 
-  // 翻页弹簧：`_turnPage != null` 表示松手/点击后正在滑向那一页。
-  // 必须用 unbounded：弹簧输出的是像素坐标（0 → ±屏宽），
-  // 普通 controller 会把值钳在 [0,1]，表现为"卡住后瞬间跳页"。
-  late final AnimationController _turnCtrl = AnimationController.unbounded(vsync: this);
-  static final SpringDescription _spring = SpringDescription(
-    mass: 1,
-    stiffness: 380,
-    damping: 30,
-  );
-  int? _turnPage;
+  /* ---------------------------- 翻页机械（公共件） ------------------------- */
+
+  // 位移、定轴、阈值判定、弹簧、放大态边界二滑全在状态机里（`design/gesture/`）。
+  // `_drag` 仍是页轨要用的位移读数，但只是状态机的输出，本文件不再自己抬价。
+  final YmTurnMachine _turner = YmTurnMachine();
+  double get _drag => _turner.drag;
+
+  // 弹簧由状态机自持（纯计算，不需要 vsync），这里只负责按帧喂 dt。
+  late final Ticker _turnTicker;
+  Duration _turnElapsed = Duration.zero;
 
   // 双击缩放动画。
   late final AnimationController _zoomCtrl =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+      AnimationController(vsync: this, duration: _turner.feel.zoomAnimDuration);
   double? _zoomFromScale;
   Offset? _zoomFromOffset;
   double _zoomToScale = 1;
@@ -168,8 +167,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     _page = widget.initialPage;
     _autoFlow = widget.detail.form.contains('条漫');
     _formKnown = widget.detail.form.isNotEmpty;
-    _turnCtrl.addListener(_onTurnTick);
-    _turnCtrl.addStatusListener(_onTurnStatus);
+    _turnTicker = createTicker(_onTurnFrame);
     _zoomCtrl.addListener(_onZoomTick);
     if (widget.initialPage > 1) _flowAlignPage = widget.initialPage;
     setReaderImmersive(false); // 进阅读器先保证系统栏在
@@ -182,7 +180,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
   void dispose() {
     _recordOnExit();
     setReaderImmersive(false); // 离开阅读器恢复系统栏
-    _turnCtrl.dispose();
+    _turnTicker.dispose();
     _zoomCtrl.dispose();
     _stopPanInertia();
     _panTicker?.dispose();
@@ -233,7 +231,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
         _loading = false;
         _needLogin = false;
         _error = null;
-        _drag = 0;
+        _turner.cancelDrag(); // 只清位移，不动进行中的弹簧与待落地页码
         _imgNonce += 1; // 重建图片节点，避免拿到缓存里的失败图
         // 缩放属于「当前页」：只有页码真的变了才复位。页图晚到（预取没赶上、
         // 大图慢）时无条件复位会吃掉用户已经开始的双击/捏合缩放。
@@ -335,35 +333,45 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     _offset = Offset.zero;
   }
 
-  /// 翻页/落位动画完成后（或被下一次手势打断时）统一收尾。
-  void _onTurnTick() {
-    if (!_turnCtrl.isAnimating) return;
-    // unbounded 控制器的 value 就是弹簧的像素坐标，直接用
-    setState(() => _drag = _turnCtrl.value);
-  }
-
-  void _onTurnStatus(AnimationStatus status) {
-    if (status != AnimationStatus.completed) return;
-    final target = _turnPage;
-    _turnPage = null;
-    _drag = 0;
-    if (target == null || target == _page) {
+  /// 每一帧喂 dt 给状态机的弹簧，读回位移。归零/落地在这一帧统一收尾。
+  ///
+  /// 与旧 `AnimationController.unbounded + animateWith(SpringSimulation)` 等价：
+  /// 都是按**经过时间**求值的同一颗 `SpringSimulation`，完成判据（`isDone`）也由
+  /// 它自己给，所以时序不变。区别只是弹簧现在归状态机所有，宿主不再持控制器。
+  void _onTurnFrame(Duration elapsed) {
+    final dt = (elapsed - _turnElapsed).inMicroseconds /
+        Duration.microsecondsPerSecond;
+    _turnElapsed = elapsed;
+    final done = _turner.advance(dt);
+    if (done) {
+      // 落地这一刻才提交页码（阅读器时序照旧：动画跑完才换页）。
+      final delta = _turner.takeCommitted();
+      if (delta != 0) {
+        setState(() => _page = (_page + delta).clamp(1, _maxPage));
+        _afterPageSettled();
+      } else {
+        setState(() {});
+      }
+    } else {
       setState(() {});
-      return;
     }
-    setState(() => _page = target);
-    _afterPageSettled();
+    if (!_turner.animating) _turnTicker.stop();
   }
 
-  /// 立即结算进行中的翻页动画（连点排队：上一格直接落位，再开下一格）。
+  void _runTurnTicker() {
+    if (_turnTicker.isActive) return;
+    _turnElapsed = Duration.zero;
+    _turnTicker.start();
+  }
+
+  /// 立即结算进行中的翻页（连点排队：上一格直接落位，再开下一格）。
   void _flushTurn() {
-    if (!_turnCtrl.isAnimating) return;
-    final target = _turnPage;
-    _turnCtrl.stop();
-    _turnPage = null;
-    _drag = 0;
-    if (target != null && target != _page) {
-      setState(() => _page = target);
+    if (!_turner.animating && _turner.committedDelta == 0) return;
+    _turner.flush();
+    if (_turnTicker.isActive) _turnTicker.stop();
+    final delta = _turner.takeCommitted();
+    if (delta != 0) {
+      setState(() => _page = (_page + delta).clamp(1, _maxPage));
       _afterPageSettled();
     } else {
       setState(() {});
@@ -390,24 +398,19 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       _startSettle(velocity);
       return;
     }
-    // ltr：下一页在右侧，向左拖（负方向）；rtl 镜像。
-    final nextSign = _rtl ? 1 : -1;
-    final w = _lastWidth;
-    _startTurn(target, (delta > 0 ? nextSign : -nextSign) * w, velocity);
-  }
-
-  void _startTurn(int target, double to, double velocity) {
-    _turnPage = target;
-    _turnCtrl.animateWith(SpringSimulation(_spring, _drag, to, velocity));
+    // ltr：下一页在右侧，向左拖（负方向）；rtl 镜像（状态机按 reverseX 镜像）。
+    _turner.turn(
+      dir: target - _page,
+      viewport: _lastSize,
+      reverseX: _rtl,
+      velocity: velocity,
+    );
+    _runTurnTicker();
   }
 
   void _startSettle(double velocity) {
-    if (_drag.abs() < 0.5 && velocity.abs() < 50) {
-      setState(() => _drag = 0);
-      return;
-    }
-    _turnPage = null;
-    _turnCtrl.animateWith(SpringSimulation(_spring, _drag, 0, velocity));
+    _turner.settleBack(velocity: velocity);
+    if (_turner.animating) _runTurnTicker();
   }
 
   /// 跳页（滑杆/章末卡）：相邻页走滑行，远跳直接落位（不做跨页动画）。
@@ -420,10 +423,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       _turn(delta);
     } else {
       _flushTurn();
-      setState(() {
-        _page = target;
-        _drag = 0;
-      });
+      setState(() => _page = target);
       _afterPageSettled();
     }
   }
@@ -437,7 +437,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       _inflightPages.clear();
       _natural.clear();
       _totalPages = 1;
-      _drag = 0;
+      _turner.reset(); // 换章：位移、弹簧、待落地页码全作废
       _resetFlowZoom();
       _flowHeights.clear();
       _needLogin = false;
@@ -455,54 +455,27 @@ class _MangaReaderPageState extends State<MangaReaderPage>
 
   /* ------------------------------- 单页手势 ------------------------------ */
 
-  double _lastWidth = 0;
-
-  // 放大态「边界二滑翻页」：手势起手时已在边界的那一侧，第二滑朝外才算。
-  int _edgeDir = 0; // +1 下一页 / -1 上一页 / 0 无
-  bool _edgeDecided = false;
-  bool _turnDrag = false;
+  Size _lastSize = Size.zero;
 
   /// 图片在 scale=1 时的实际显示矩形（相对视口）。缩放和平移的边界都以它为准，
   /// 所以 contain 模式下放大后不会把 letterbox 黑边拉进视口。
+  /// 公式在公共件 `ymBaseRect`（查看器同源），这里只补「哪一页 + 哪种铺法」。
   ({double w, double h, double left, double top}) _baseRect(
       int page, Size size) {
-    final n = _natural[page];
-    if (n == null || n.width <= 0) {
-      return (w: size.width, h: size.height, left: 0, top: 0); // 尺寸未知先按视口
-    }
-    if (YmMangaPrefs.instance.fitWidth) {
-      final h = size.width * n.height / n.width;
-      return (
-        w: size.width,
-        h: h,
-        left: 0,
-        top: h >= size.height ? 0 : (size.height - h) / 2,
-      );
-    }
-    final k = math.min(size.width / n.width, size.height / n.height);
-    final w = n.width * k;
-    final h = n.height * k;
-    return (
-      w: w,
-      h: h,
-      left: (size.width - w) / 2,
-      top: (size.height - h) / 2,
+    final r = ymBaseRect(
+      _natural[page],
+      size,
+      policy: YmMangaPrefs.instance.fitWidth
+          ? YmFitPolicy.fitWidth
+          : YmFitPolicy.contain,
     );
+    return (w: r.w, h: r.h, left: r.left, top: r.top);
   }
 
   /// 单轴的 offset 允许区间：内容比视口小就居中（上下界相同），否则边界贴图边。
   (double, double) _offsetRange(
-      double viewport, double base, double origin, double s) {
-    final scaled = base * s;
-    final c = viewport / 2;
-    if (scaled <= viewport + 0.5) {
-      final centered = (viewport - scaled) / 2 - origin * s - c * (1 - s);
-      return (centered, centered);
-    }
-    final hi = -origin * s - c * (1 - s);
-    final lo = viewport - scaled - origin * s - c * (1 - s);
-    return (lo, hi);
-  }
+      double viewport, double base, double origin, double s) =>
+      ymOffsetRange(viewport, base, origin, s);
 
   Offset _clampToBase(Offset v, Size size, double s, {int? page}) {
     final base = _baseRect(page ?? _page, size);
@@ -537,12 +510,6 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     return 0;
   }
 
-  /// 翻页方向对应的「朝外」位移符号（屏幕 x 轴）。
-  double _edgeOutSign() {
-    if (_edgeDir > 0) return _rtl ? 1 : -1;
-    return _rtl ? -1 : 1;
-  }
-
   void _onScaleStart(ScaleStartDetails d, Size size) {
     _zoomCtrl.stop();
     _stopPanInertia(); // 按住即接管：从当前落点继续拖
@@ -554,75 +521,53 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     _startFocal = d.localFocalPoint;
     // 放大态：这一手起点是否已经顶在横向边界上（决定第二滑能不能翻页）。
     // 必须「先顶到边、松开、再滑」——同一次滑动里顶到边不算，避免误翻。
-    _edgeDir = _edgeTurnDir(size);
-    _edgeDecided = false;
-    _turnDrag = false;
-    _panAxis = 0;
+    _turner.begin(
+      pointerCount: d.pointerCount,
+      focal: d.localFocalPoint,
+      viewport: size,
+      zoomed: _zoomed,
+      scale: _scale,
+      canTurnPrev: _page > 1,
+      canTurnNext: _page < _maxPage,
+      edgeDir: _edgeTurnDir(size),
+      verticalCloses: false,
+      reverseX: _rtl,
+      canScrollV: _canScrollV(size),
+    );
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d, Size size) {
     _lastPointers = d.pointerCount;
-    if (_turnDrag) {
-      if (d.pointerCount > 1) {
-        // 半路变捏合：放弃这一轮翻页，弹回原位
-        _turnDrag = false;
-        _edgeDir = 0;
-        setState(() => _drag = 0);
-        return;
-      }
-      final out = _edgeOutSign();
-      final shift = _drag + d.focalPointDelta.dx;
-      setState(() {
-        _drag = out < 0 ? shift.clamp(-size.width, 0.0) : shift.clamp(0.0, size.width);
-      });
+    _turner.update(
+      focal: d.localFocalPoint,
+      delta: d.focalPointDelta,
+      pointerCount: d.pointerCount,
+      scale: d.scale,
+    );
+    // 半路变捏合（这一轮位移已作废）/ 放大态第二滑：位移归状态机
+    if (_turner.canceled || _turner.turnDrag) {
+      setState(() {});
       return;
     }
     if (d.pointerCount >= 2 || _zoomed) {
-      if (_zoomed &&
-          _edgeDir != 0 &&
-          !_edgeDecided &&
-          d.pointerCount == 1 &&
-          (d.scale - 1).abs() < 0.02) {
-        final total = d.localFocalPoint - _startFocal;
-        if (total.distance > 6) {
-          _edgeDecided = true;
-          final out = _edgeOutSign();
-          if (total.dx * out > 0 && total.dx.abs() > total.dy.abs()) {
-            // 起手就是朝外横划：整页跟着手指走，邻页从侧边推进来
-            _turnDrag = true;
-            setState(() {
-              _drag = out < 0
-                  ? total.dx.clamp(-size.width, 0.0)
-                  : total.dx.clamp(0.0, size.width);
-            });
-            return;
-          }
-          _edgeDir = 0; // 这一手不是朝外划，本手不翻页
-        }
-      }
-      final next = (_startScale * d.scale).clamp(1.0, 4.0);
-      final ratio = next / _startScale;
-      final focal = d.localFocalPoint;
-      // 锚点公式：手指下的内容点保持不动。
-      // viewport(p) = s·(p − c) + c + offset，对 offset 求解时中心 c 不能消掉，
-      // 少了 −c(1 − ratio) 项会让缩放锚点漂移半个屏幕（双击缩放走的是另一条
-      // 已正确的公式，单指平移 ratio=1 时该项为零，所以只有捏合缩放会歪）。
-      final c = size.center(Offset.zero);
-      final offset = focal - (_startFocal - c - _startOffset) * ratio - c;
+      // 缩放锚点公式在公共件里（双击与捏合共用一份）。
+      final next =
+          (_startScale * d.scale).clamp(_turner.feel.zoomMin, _turner.feel.zoomMax);
+      final offset = ymAnchorOffset(
+        startFocal: _startFocal,
+        focal: d.localFocalPoint,
+        viewport: size,
+        offset0: _startOffset,
+        fromScale: _startScale,
+        toScale: next,
+      );
       setState(() {
         _scale = next;
         _offset = _clampToBase(offset, size, next);
       });
       return;
     }
-    // 单指：先按首段位移定轴，避免斜着拖时既翻页又滚动。
-    if (_panAxis == 0) {
-      final total = d.localFocalPoint - _startFocal;
-      if (total.distance > 6) {
-        _panAxis = _canScrollV(size) && total.dy.abs() > total.dx.abs() ? 2 : 1;
-      }
-    }
-    if (_panAxis == 2) {
+    if (_turner.axis == YmTurnAxis.vertical) {
       setState(() {
         // offset 向上为负：手指上滑（dy<0）让内容上移
         _offset = _clampToBase(
@@ -633,41 +578,24 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       });
       return;
     }
-    setState(() {
-      _drag = (_drag + d.focalPointDelta.dx).clamp(-size.width, size.width);
-    });
+    setState(() {}); // 横向位移在状态机里（增量累加 + 钳制）
   }
 
   void _onScaleEnd(ScaleEndDetails d, Size size) {
     final pointers = _lastPointers;
     _lastPointers = 0;
+    final wasAxis = _turner.axis;
+    _turner.end(velocity: d.velocity.pixelsPerSecond);
+    // 翻页 / 回弹弹簧上场（含放大态第二滑的两条分支）：先跑 ticker 再说。
+    if (_turner.animating) {
+      _runTurnTicker();
+      return;
+    }
     if (_zoomed) {
-      if (_turnDrag) {
-        // 第二滑的收尾：够 18% 屏宽或朝外甩得够快就翻页，否则弹回原位。
-        final dir = _edgeDir;
-        final v = d.velocity.pixelsPerSecond.dx;
-        final out = _edgeOutSign();
-        final passed =
-            _drag * out >= size.width * 0.18 || v * out > 600;
-        _turnDrag = false;
-        _edgeDir = 0;
-        _edgeDecided = false;
-        if (passed && dir != 0) {
-          _turn(dir,
-              velocity: _rtl
-                  ? (dir > 0 ? v : -v.abs())
-                  : (dir > 0 ? -v.abs() : v));
-        } else {
-          _startSettle(v);
-        }
-        return;
-      }
-      _edgeDir = 0;
-      _edgeDecided = false;
       setState(() {
-        if (_scale < 1.05) {
+        if (_scale < _turner.feel.collapseBelow) {
           // 捏合缩回 1x：保留当前看到的位置（长图别弹回顶部），只把倍率收掉。
-          _scale = 1;
+          _scale = _turner.feel.zoomMin;
           _offset = _clampToBase(_offset, size, 1);
         } else {
           _offset = _clampToBase(_offset, size, _scale);
@@ -677,25 +605,9 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       if (_zoomed && pointers <= 1) _startPanInertia(d, size);
       return;
     }
-    _edgeDir = 0;
-    _edgeDecided = false;
-    if (_panAxis == 2) {
-      _panAxis = 0;
+    if (wasAxis == YmTurnAxis.vertical) {
       _startPanInertia(d, size); // 长图滚动：同一套平台滚动惯性
       return;
-    }
-    _panAxis = 0;
-    final v = d.velocity.pixelsPerSecond.dx;
-    final threshold = size.width * 0.18;
-    // ltr：向左拖 / 向左甩 = 下一页；rtl 镜像。弹簧承接松手速度（带符号）。
-    final next = _rtl ? (v > 600) : (v < -600);
-    final prev = _rtl ? (v < -600) : (v > 600);
-    if (next || (!_rtl && _drag < -threshold) || (_rtl && _drag > threshold)) {
-      _turn(1, velocity: _rtl ? v : -v.abs());
-    } else if (prev || (!_rtl && _drag > threshold) || (_rtl && _drag < -threshold)) {
-      _turn(-1, velocity: _rtl ? -v.abs() : v);
-    } else {
-      _startSettle(v);
     }
   }
 
@@ -1318,7 +1230,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
         final nowFlow = _flowMode;
         if (wasFlow != nowFlow) {
           setState(() {
-            _drag = 0;
+            _turner.reset(); // 切模式：先把进行中的翻页结算掉再换形态
             _resetFlowZoom();
             if (nowFlow) {
               _flowAlignPage = _page;
@@ -1345,7 +1257,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
         builder: (context, _) => LayoutBuilder(
           builder: (context, constraints) {
             final size = Size(constraints.maxWidth, constraints.maxHeight);
-            _lastWidth = size.width;
+            _lastSize = size; // 点按分区/滑杆翻页要用当前视口
             if (_flowEstimateH <= 0) _flowEstimateH = size.width * 1.9;
             if (_flowMode) _alignFlow(size.width);
             return Stack(

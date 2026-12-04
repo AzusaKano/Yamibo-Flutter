@@ -1,10 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
 import '../../data/cache/ym_cache_store.dart' show YmCache;
+import '../../design/gesture/ym_reader_geometry.dart';
+import '../../design/gesture/ym_turn_machine.dart';
 import '../../design/pressable.dart';
 import '../../design/system_ui.dart' show setReaderImmersive;
 import '../../design/tokens.dart';
@@ -30,15 +30,22 @@ Future<void> openForumImageViewer(
 
 /// H 图片查看器（拆件表 H-01：复刻能力不复刻 UI；外观自绘，草稿 H 屏）。
 ///
-/// 手势与漫画阅读器同源（锚点缩放公式 / 1x 轴判定 / 边界弹簧都照搬）：
-/// - 双击：1x ↔ 2x，击点不动（`off1 = off0 − (tap − c − off0) · (s1 − s0)/s0`）；
+/// 手势与漫画阅读器同源：位移/阈值/弹簧/几何全部走 `design/gesture/` 公共件
+/// （`ym_turn_machine` 状态机、`ym_turn_feel` 参数、`ym_reader_geometry` 几何），
+/// 语义仍各按各的产品口径：
+/// - 双击：1x ↔ 2x，击点不动（锚点公式 `ymAnchorOffset`）；
 /// - 双指捏合 1–4x；放大后单指平移，**松手带平台滚动物理惯性**（0.1.22 补：
 ///   照搬阅读器 `_startPanInertia` 的 FixedScrollMetrics 方案，撞到边界那轴清零）；
+/// - 放大后**顶到边 → 松开 → 再滑**可翻页（2026-12 补，阅读器同款二段式）；
 /// - 1x 单指：先按首段位移定轴 —— 横划左右换图（同帖多图连看），
 ///   竖划下滑关闭（拖过阈值或甩够快才关，否则弹回）；
 /// - **单击切换沉浸**（0.1.22 补，与漫画阅读器同款）：工具栏滑出滑入 +
 ///   系统栏联动隐藏；双击缩放不受影响（两次 onTapUp 相互抵消）。
 /// - 图片加载只走 [YmForumImage]（自带论坛侧 Referer，附件图缺了会被拒 —— 回归口径）。
+///
+/// 翻页是「**决定即提交**」：松手判定翻页的那一刻 `_index` 就改了，转场动画
+/// 只负责把位移滑完。若把页码推迟到动画收尾再提交，转场一旦被新手势打断就
+/// 永不提交；连滑时还会积压多个收尾回调，在同一帧一起触发。
 ///
 /// 布局是「舞台全屏 + 顶栏/缩略条浮层」（漫画阅读器同构）：舞台内容 ClipRect
 /// 裁剪——放大后的图**画不进顶栏/缩略条**（0.1.22 修：之前放大平移直接糊在按钮上）。
@@ -51,10 +58,12 @@ class ForumImageViewer extends StatefulWidget {
   final int initial;
 
   @override
-  State<ForumImageViewer> createState() => _ForumImageViewerState();
+  State<ForumImageViewer> createState() => ForumImageViewerState();
 }
 
-class _ForumImageViewerState extends State<ForumImageViewer>
+/// 查看器状态。公开只是为了测试能拿到 [debugIndex] / [debugDrag] 这类探针，
+/// 业务上没有外部入口。
+class ForumImageViewerState extends State<ForumImageViewer>
     with TickerProviderStateMixin {
   late int _index = widget.initial.clamp(0, widget.images.length - 1);
 
@@ -76,12 +85,22 @@ class _ForumImageViewerState extends State<ForumImageViewer>
   double _startScale = 1;
   Offset _startOffset = Offset.zero;
   Offset _startFocal = Offset.zero;
-  // 0 未定轴 / 1 横（换图）/ 2 竖（关闭）
-  int _panAxis = 0;
 
-  // 换图拖移（px，>0 拉出上一张、<0 拉出下一张）与下滑关闭位移
-  double _drag = 0;
-  double _vDy = 0;
+  /* ---------------------------- 翻页机械（公共件） ------------------------- */
+
+  // 位移、定轴、阈值判定、弹簧、边界二滑全在状态机里；本文件只读它的输出。
+  final YmTurnMachine _turner = YmTurnMachine();
+
+  // 弹簧由状态机自持（纯计算），这里只负责按帧喂 dt。
+  late final Ticker _turnTicker;
+  Duration _turnElapsed = Duration.zero;
+
+  /// 决定翻页那一刻，新的一张落在**旧坐标系**里的位置（= ±舞台宽）。
+  /// 页码已经提前改了，视觉靠它把新图接回原位；弹簧落地即清零。
+  double _carryDx = 0;
+
+  /// 舞台尺寸（缩略条跳图要用，build 时顺手记下）。
+  Size _stageSize = Size.zero;
 
   /* ------------------------- 放大后平移惯性（阅读器同款） ------------------ */
 
@@ -96,14 +115,24 @@ class _ForumImageViewerState extends State<ForumImageViewer>
   Offset _panSpan = Offset.zero; // 各轴可平移长度
   Size? _panSize;
 
-  /* -------------------------------- 动画 -------------------------------- */
+  /* -------------------------- 双击缩放动画（具名监听） -------------------- */
 
-  late final AnimationController _anim =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+  // 构造时注册一次、dispose 注销。用匿名闭包注册的监听器在 `stop()` 之后仍会
+  // 被调用，会跟着跑到下一段动画里，所以这里固定用具名回调。
+  late final AnimationController _zoomCtrl = AnimationController(
+    vsync: this,
+    duration: _turner.feel.zoomAnimDuration,
+  );
+  double _zoomFromScale = 1;
+  Offset _zoomFromOffset = Offset.zero;
+  double _zoomToScale = 1;
+  Offset _zoomToOffset = Offset.zero;
 
   @override
   void initState() {
     super.initState();
+    _turnTicker = createTicker(_onTurnFrame);
+    _zoomCtrl.addListener(_onZoomTick);
     setReaderImmersive(false); // 进查看器先保证系统栏在
   }
 
@@ -112,7 +141,9 @@ class _ForumImageViewerState extends State<ForumImageViewer>
     setReaderImmersive(false); // 离开查看器恢复系统栏
     _stopPanInertia();
     _panTicker?.dispose();
-    _anim.dispose();
+    _turnTicker.dispose();
+    _zoomCtrl.removeListener(_onZoomTick);
+    _zoomCtrl.dispose();
     super.dispose();
   }
 
@@ -123,39 +154,30 @@ class _ForumImageViewerState extends State<ForumImageViewer>
     setReaderImmersive(!value);
   }
 
-  /// 当前图在 scale=1 的显示矩形（相对视口）。contain + 居中，与阅读器
-  /// `_baseRect` 同公式；原图尺寸没解出来前先按视口（offset 反正居中为 0）。
-  ({double w, double h, double left, double top}) _baseRect(String url, Size size) {
-    final n = _natural[url];
-    if (n == null || n.width <= 0) {
-      return (w: size.width, h: size.height, left: 0, top: 0);
-    }
-    final k = math.min(size.width / n.width, size.height / n.height);
-    final w = n.width * k;
-    final h = n.height * k;
-    return (w: w, h: h, left: (size.width - w) / 2, top: (size.height - h) / 2);
-  }
+  /* --------------------------------- 几何 -------------------------------- */
 
-  /// 单轴 offset 允许区间（阅读器 `_offsetRange` 原样）：
-  /// 缩放后内容比视口小就居中（上下界相同），否则**图片边缘贴住屏幕边缘**。
-  (double, double) _offsetRange(
-      double viewport, double base, double origin, double s) {
-    final scaled = base * s;
-    final c = viewport / 2;
-    if (scaled <= viewport + 0.5) {
-      final centered = (viewport - scaled) / 2 - origin * s - c * (1 - s);
-      return (centered, centered);
-    }
-    final hi = -origin * s - c * (1 - s);
-    final lo = viewport - scaled - origin * s - c * (1 - s);
-    return (lo, hi);
-  }
+  /// 当前图在 scale=1 的显示矩形（contain + 居中，公共件 `ymBaseRect`）；
+  /// 原图尺寸没解出来前先按视口（offset 反正居中为 0）。
+  YmBaseRect _baseRect(String url, Size size) => ymBaseRect(_natural[url], size);
 
-  Offset _clampOffset(Offset v, Size size, double s) {
+  Offset _clampOffset(Offset v, Size size, double s) =>
+      ymClampOffset(v, size, _baseRect(_currentUrl, size), s);
+
+  /// 放大态起手时图片是否已顶在横向边界上；返回这一手朝外能翻的页。
+  int _edgeTurnDir(Size size) {
+    if (!_zoomed) return 0;
     final base = _baseRect(_currentUrl, size);
-    final rx = _offsetRange(size.width, base.w, base.left, s);
-    final ry = _offsetRange(size.height, base.h, base.top, s);
-    return Offset(v.dx.clamp(rx.$1, rx.$2), v.dy.clamp(ry.$1, ry.$2));
+    final rx = ymOffsetRange(size.width, base.w, base.left, _scale);
+    if (rx.$2 - rx.$1 <= 0.5) return 0;
+    const eps = 0.5;
+    if (_offset.dx <= rx.$1 + eps) {
+      // 看到图片右边缘：继续往左 = 下一页
+      return _index < widget.images.length - 1 ? 1 : 0;
+    }
+    if (_offset.dx >= rx.$2 - eps) {
+      return _index > 0 ? -1 : 0;
+    }
+    return 0;
   }
 
   @override
@@ -232,14 +254,20 @@ class _ForumImageViewerState extends State<ForumImageViewer>
   /* ------------------------------- 舞台手势 ------------------------------ */
 
   Widget _stage(Size size, List<String> images) {
+    _stageSize = size;
     final current = images[_index];
-    // 换图中：邻图从侧边推进来（草稿没有此细节，与阅读器翻页同构）
-    final neighborIndex = _drag == 0 ? -1 : _neighborIndex;
-    final neighbor = neighborIndex >= 0 && neighborIndex < images.length
-        ? images[neighborIndex]
-        : '';
-    // 邻图停靠边：拉上一张（drag>0）从左边进，拉下一张从右边进
-    final neighborLeft = (_drag > 0 ? -size.width : size.width) + _drag;
+    // 位移坐标系是「起手那一格」的：决定翻页后页码提前改了，补上 _carryDx
+    // 才是当前图真正的屏幕位移。没在换图时 _carryDx 恒为 0。
+    final dx = _turner.drag + _carryDx;
+    final closeDy = _turner.closeDrag;
+    // 另一张（拖拽时是从侧边推进来的邻图，换图中是正在离开的那张）
+    final int? side = _carryDx != 0
+        ? (_carryDx > 0 ? -1 : 1)
+        : (dx > 0 ? -1 : (dx < 0 ? 1 : null));
+    final int otherIndex = side == null ? -1 : _index + side;
+    final String other =
+        otherIndex >= 0 && otherIndex < images.length ? images[otherIndex] : '';
+    final double otherLeft = dx + (side ?? 1) * size.width;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -253,19 +281,19 @@ class _ForumImageViewerState extends State<ForumImageViewer>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (neighbor.isNotEmpty)
+          if (other.isNotEmpty)
             Positioned(
-              left: neighborLeft,
+              left: otherLeft,
               top: 0,
               bottom: 0,
               width: size.width,
               child: YmForumImage(
-                url: neighbor,
+                url: other,
                 fit: BoxFit.contain,
               ),
             ),
           Transform.translate(
-            offset: Offset(_drag + _offset.dx, _offset.dy + _vDy),
+            offset: Offset(dx + _offset.dx, _offset.dy + closeDy),
             child: Transform.scale(
               scale: _scale,
               child: Opacity(
@@ -289,164 +317,181 @@ class _ForumImageViewerState extends State<ForumImageViewer>
     );
   }
 
-  int get _neighborIndex => _drag > 0 ? _index - 1 : _index + 1;
-
   String get _currentUrl => widget.images[_index];
 
   /// 下滑关闭时正片淡出（草稿没有此细节：位移越大越透明，保底 0.35）。
   double _fade(double stageHeight) =>
-      (1 - _vDy.abs() / (stageHeight * 0.9)).clamp(0.35, 1.0);
+      (1 - _turner.closeDrag.abs() / (stageHeight * 0.9)).clamp(0.35, 1.0);
 
   void _resetZoom() {
     _scale = 1;
     _offset = Offset.zero;
-    _vDy = 0;
-    _drag = 0;
-    _panAxis = 0;
   }
 
+  /* ------------------------------ 状态机接线 ------------------------------ */
+
+  /// 结算进行中的一格：位移归零、页码增量就地落地（查看器是决定即提交，
+  /// 正常恒为 0，留着兜「宿主忘了先 flush」）。四个入口都要先走它。
+  void _flushTurn() {
+    final stale = _turner.takeCommitted();
+    final wasAnimating = _turner.animating;
+    _turner.flush();
+    _turnElapsed = Duration.zero;
+    if (_turnTicker.isActive) _turnTicker.stop();
+    _carryDx = 0;
+    if (!mounted) return;
+    if (stale != 0) {
+      setState(() {
+        _index = (_index + stale).clamp(0, widget.images.length - 1);
+      });
+    } else if (wasAnimating) {
+      // 位移被清零了，得重画一次，否则树上还挂着旧的平移量
+      setState(() {});
+    }
+  }
+
+  /// 决定即提交：页码立刻落地，之后动画只做位移。
+  void _applyCommitted() {
+    final delta = _turner.takeCommitted();
+    if (delta == 0) return;
+    setState(() {
+      _index = (_index + delta).clamp(0, widget.images.length - 1);
+      _resetZoom();
+    });
+    // LTR：下一页（+1）从右边进来，所以新图在旧坐标系里偏 +w。
+    _carryDx = delta * _stageSize.width;
+  }
+
+  void _runTurnTicker() {
+    if (_turnTicker.isActive) return;
+    _turnElapsed = Duration.zero;
+    _turnTicker.start();
+  }
+
+  void _onTurnFrame(Duration elapsed) {
+    final dt = (elapsed - _turnElapsed).inMicroseconds /
+        Duration.microsecondsPerSecond;
+    _turnElapsed = elapsed;
+    final done = _turner.advance(dt);
+    if (done) {
+      _carryDx = 0;
+      _turnTicker.stop();
+    }
+    setState(() {});
+  }
+
+  void _onZoomTick() {
+    final t = Curves.easeOutCubic.transform(_zoomCtrl.value);
+    setState(() {
+      _scale = _lerp(_zoomFromScale, _zoomToScale, t);
+      _offset = Offset.lerp(_zoomFromOffset, _zoomToOffset, t)!;
+    });
+  }
+
+  /* ------------------------------- 手势入口 ------------------------------ */
+
   void _onDoubleTapDown(TapDownDetails d, Size size) {
-    _anim.stop();
+    _zoomCtrl.stop();
     _stopPanInertia();
-    final target = _zoomed ? 1.0 : 2.0;
-    final c = size.center(Offset.zero);
+    _flushTurn();
+    final target = _zoomed ? _turner.feel.zoomMin : _turner.feel.doubleTapZoom;
     final s0 = _scale;
     final off0 = _clampOffset(_offset, size, s0);
-    final off1 = off0 - (d.localPosition - c - off0) * ((target - s0) / s0);
-    final fromScale = s0;
-    final toScale = target;
-    final fromOff = off0;
-    final toOff = _clampOffset(off1, size, target);
-    void tick(double t) {
-      setState(() {
-        _scale = _lerp(fromScale, toScale, t);
-        _offset = Offset.lerp(fromOff, toOff, t)!;
-      });
-    }
-
-    _drive(tick);
+    final off1 = ymAnchorOffset(
+      startFocal: d.localPosition,
+      focal: d.localPosition,
+      viewport: size,
+      offset0: off0,
+      fromScale: s0,
+      toScale: target,
+    );
+    _zoomFromScale = s0;
+    _zoomFromOffset = off0;
+    _zoomToScale = target;
+    _zoomToOffset = _clampOffset(off1, size, target);
+    _zoomCtrl.forward(from: 0);
   }
 
   void _onScaleStart(ScaleStartDetails d, Size size) {
-    _anim.stop();
+    _zoomCtrl.stop();
     _stopPanInertia();
+    _flushTurn();
     _startScale = _scale;
     _startOffset = _clampOffset(_offset, size, _scale);
     _offset = _startOffset;
     _startFocal = d.localFocalPoint;
-    _panAxis = 0;
+    _turner.begin(
+      pointerCount: d.pointerCount,
+      focal: d.localFocalPoint,
+      viewport: size,
+      zoomed: _zoomed,
+      scale: _scale,
+      canTurnPrev: _index > 0,
+      canTurnNext: _index < widget.images.length - 1,
+      edgeDir: _edgeTurnDir(size),
+      verticalCloses: true,
+      edgeResistance: _turner.feel.blockedTurnResistance,
+    );
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d, Size size) {
-    // 换图 / 下滑途中变捏合：放弃这一轮，回正再缩
-    if (d.pointerCount > 1 && (_drag != 0 || _vDy != 0)) {
-      setState(() {
-        _drag = 0;
-        _vDy = 0;
-        _panAxis = 0;
-      });
+    _turner.update(
+      focal: d.localFocalPoint,
+      delta: d.focalPointDelta,
+      pointerCount: d.pointerCount,
+      scale: d.scale,
+    );
+    // 半路变捏合 / 放大态第二滑：位移归状态机，本帧不做缩放
+    if (_turner.canceled || _turner.turnDrag) {
+      setState(() {});
       return;
     }
     if (d.pointerCount >= 2 || _zoomed) {
-      // 放大态单指 = 平移；两指 = 捏合缩放（锚点公式照搬阅读器）
-      final next = (_startScale * d.scale).clamp(1.0, 4.0);
-      final ratio = next / _startScale;
-      final focal = d.localFocalPoint;
-      // viewport(p) = s·(p − c) + c + offset；中心 c 不能消掉（同阅读器注）
-      final c = size.center(Offset.zero);
-      final offset = focal - (_startFocal - c - _startOffset) * ratio - c;
+      // 放大态单指 = 平移；两指 = 捏合缩放（锚点公式与双击共用一份）
+      final next =
+          (_startScale * d.scale).clamp(_turner.feel.zoomMin, _turner.feel.zoomMax);
+      final offset = ymAnchorOffset(
+        startFocal: _startFocal,
+        focal: d.localFocalPoint,
+        viewport: size,
+        offset0: _startOffset,
+        fromScale: _startScale,
+        toScale: next,
+      );
       setState(() {
         _scale = next;
         _offset = _clampOffset(offset, size, next);
       });
       return;
     }
-    // 1x 单指：先定轴
-    if (_panAxis == 0) {
-      final total = d.localFocalPoint - _startFocal;
-      if (total.distance > 6) {
-        _panAxis = total.dy.abs() > total.dx.abs() ? 2 : 1;
-      }
-    }
-    if (_panAxis == 2) {
-      // 下滑关闭：向下跟手，向上给阻力
-      final dy = d.localFocalPoint.dy - _startFocal.dy;
-      setState(() {
-        _offset = Offset.zero;
-        _vDy = dy > 0 ? dy : dy * 0.25;
-      });
-      return;
-    }
-    if (_panAxis == 1) {
-      // 横向换图：首尾图贴边方向给阻力
-      final raw = d.localFocalPoint.dx - _startFocal.dx;
-      final blocked =
-          (_drag > 0 && _index == 0) || (_drag < 0 && _index == widget.images.length - 1);
-      setState(() => _drag = raw * (blocked ? 0.3 : 1).toDouble());
-      return;
-    }
+    setState(() {}); // 横划换图 / 竖划关闭的位移都在状态机里
   }
 
   void _onScaleEnd(ScaleEndDetails d, Size size) {
+    final pointers = d.pointerCount;
+    _turner.end(velocity: d.velocity.pixelsPerSecond);
+    if (_turner.takeCloseRequest()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (_turner.phase == YmTurnPhase.turning) {
+      _applyCommitted();
+      _runTurnTicker();
+      return;
+    }
+    if (_turner.phase == YmTurnPhase.settling) {
+      _runTurnTicker();
+      return;
+    }
     // 放大态松手：低于 1.05 收回 1x，否则钳住位移；单指拖动松手接惯性
     if (_zoomed) {
       setState(() {
-        if (_scale < 1.05) {
-          _scale = 1;
-          _offset = _clampOffset(_offset, size, 1);
-        } else {
-          _offset = _clampOffset(_offset, size, _scale);
+        if (_scale < _turner.feel.collapseBelow) {
+          _scale = _turner.feel.zoomMin;
         }
+        _offset = _clampOffset(_offset, size, _scale);
       });
-      if (d.pointerCount <= 1) _startPanInertia(d, size);
-      return;
-    }
-    if (_panAxis == 2) {
-      _panAxis = 0;
-      final v = d.velocity.pixelsPerSecond.dy;
-      final passed = _vDy > size.height * 0.18 || v > 900;
-      if (passed) {
-        Navigator.of(context).pop();
-        return;
-      }
-      // 没拖够：弹回原位
-      final from = _vDy;
-      void tick(double t) {
-        setState(() {
-          _vDy = from * (1 - t);
-          _offset = Offset.zero;
-        });
-      }
-
-      _drive(tick);
-      return;
-    }
-    if (_panAxis == 1) {
-      _panAxis = 0;
-      final v = d.velocity.pixelsPerSecond.dx;
-      final passed = _drag.abs() >= size.width * 0.3 || v.abs() > 600;
-      if (!passed) {
-        // 弹回原位
-        final from = _drag;
-        void tick(double t) {
-          setState(() => _drag = from * (1 - t));
-        }
-
-        _drive(tick);
-        return;
-      }
-      // 换图方向以拖移为准（位移太小则以甩向为准）：drag>0 = 拉出上一张（index−1）
-      final dir = _drag.abs() > 4 ? (_drag > 0 ? -1 : 1) : (v > 0 ? -1 : 1);
-      if (_index + dir < 0 || _index + dir >= widget.images.length) {
-        final from = _drag;
-        void tick(double t) {
-          setState(() => _drag = from * (1 - t));
-        }
-
-        _drive(tick);
-        return;
-      }
-      _turn(dir, size);
+      if (pointers <= 1) _startPanInertia(d, size);
     }
   }
 
@@ -459,8 +504,8 @@ class _ForumImageViewerState extends State<ForumImageViewer>
     if (v.distance < physics.minFlingVelocity) return;
 
     final base = _baseRect(_currentUrl, size);
-    final rx = _offsetRange(size.width, base.w, base.left, _scale);
-    final ry = _offsetRange(size.height, base.h, base.top, _scale);
+    final rx = ymOffsetRange(size.width, base.w, base.left, _scale);
+    final ry = ymOffsetRange(size.height, base.h, base.top, _scale);
     final off = _clampOffset(_offset, size, _scale);
     _panLo = Offset(rx.$1, ry.$1);
     _panSpan = Offset(rx.$2 - rx.$1, ry.$2 - ry.$1);
@@ -532,51 +577,41 @@ class _ForumImageViewerState extends State<ForumImageViewer>
     _panY = null;
   }
 
-  /// 换图动画：当前图顺着拖移方向滑出、邻图从侧边滑入；收尾时切 [_index] 并复位。
-  /// [toIndex] 给缩略条跳图用（可以跨多张，转场只走一步滑）。
-  void _turn(int dir, Size size, {int? toIndex}) {
-    _stopPanInertia();
-    final from = _drag;
-    // 当前图往拖移那侧继续走：换上一张（dir=−1）时滑向 +width
-    final target = -dir * size.width;
-    void tick(double t) {
-      setState(() => _drag = _lerp(from, target, t));
-    }
-
-    _drive(tick, onDone: () {
-      if (!mounted) return;
-      setState(() {
-        _index = (toIndex ?? _index + dir).clamp(0, widget.images.length - 1);
-        _resetZoom();
-      });
-    });
-  }
-
-  /// 缩略条跳图：一步滑动到位（多张也只走一次转场，转场中邻图取相邻那张）。
+  /// 缩略条跳图：相邻图走一次滑行；远跳直接落位（不做跨页假动画）。
   void _goTo(int i, Size size) {
     if (i == _index) return;
-    final dir = i > _index ? 1 : -1;
-    _turn(dir, size, toIndex: i);
-  }
-
-  /* -------------------------------- 动画驱动 ------------------------------ */
-
-  void _drive(void Function(double t) tick, {VoidCallback? onDone}) {
-    _anim.stop();
-    void listener() {
-      final t = Curves.easeOutCubic.transform(_anim.value);
-      tick(t);
-      if (_anim.isCompleted) {
-        _anim.removeListener(listener);
-        onDone?.call();
-      }
+    _flushTurn();
+    final delta = i - _index;
+    if (delta.abs() != 1) {
+      setState(() {
+        _index = i;
+        _resetZoom();
+      });
+      return;
     }
-
-    _anim.addListener(listener);
-    _anim.forward(from: 0);
+    _turner.turn(dir: delta, viewport: size, reverseX: false);
+    _applyCommitted();
+    _runTurnTicker();
   }
 
   double _lerp(double a, double b, double t) => a + (b - a) * t;
+
+  /* -------------------------------- 测试探针 ------------------------------ */
+
+  /// 当前页下标（测试用；业务里只读 `_index`）。
+  @visibleForTesting
+  int get debugIndex => _index;
+
+  /// 当前翻页位移（测试用：首帧阻尼、二段式都用它量）。
+  @visibleForTesting
+  double get debugDrag => _turner.drag;
+
+  @visibleForTesting
+  YmTurnPhase get debugPhase => _turner.phase;
+
+  /// 当前缩放倍率（测试用）。
+  @visibleForTesting
+  double get debugScale => _scale;
 }
 
 /// 顶栏：左关右计数（草稿 `yf-viewer-x`；34 圆按触控红线升到 42，拆件表 V-8）。
