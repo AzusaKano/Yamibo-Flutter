@@ -585,6 +585,7 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     final pointers = _lastPointers;
     _lastPointers = 0;
     final wasAxis = _turner.axis;
+    final dragBefore = _turner.drag;
     _turner.end(
       velocity: d.velocity.pixelsPerSecond,
       pointerCount: d.pointerCount,
@@ -614,6 +615,9 @@ class _MangaReaderPageState extends State<MangaReaderPage>
       _startPanInertia(d, size); // 长图滚动：同一套平台滚动惯性
       return;
     }
+    // 整手锁页把位移就地清零了，但这儿既没有弹簧也没有惯性接力，谁也不重绘：
+    // 页轨会停在两页中间（页码与状态都对，只是这一帧没画）。补一次重绘。
+    if (_turner.drag != dragBefore) setState(() {});
   }
 
   /* ------------------------------ 放大后惯性 ----------------------------- */

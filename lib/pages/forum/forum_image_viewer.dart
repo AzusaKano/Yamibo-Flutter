@@ -503,6 +503,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
 
   void _onScaleEnd(ScaleEndDetails d, Size size) {
     final pointers = d.pointerCount;
+    final dragBefore = _turner.drag;
     _turner.end(velocity: d.velocity.pixelsPerSecond, pointerCount: pointers);
     if (_turner.takeCloseRequest()) {
       Navigator.of(context).pop();
@@ -539,6 +540,9 @@ class ForumImageViewerState extends State<ForumImageViewer>
       // 速度（两指外扩上千），拿它去甩图就是"松手后图自己飘一段"。
       if (pointers <= 1 && _lastPointers <= 1) _startPanInertia(d, size);
     }
+    // 整手锁页在 end 里把位移就地清零：没有弹簧也没有惯性接力时没人重绘，
+    // 图就停在半格上（页码与状态都对，只是这一帧没画）。补一次重绘。
+    if (_turner.drag != dragBefore) setState(() {});
   }
 
   /* --------------------------- 放大后平移惯性 ---------------------------- */
