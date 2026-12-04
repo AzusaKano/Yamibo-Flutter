@@ -21,6 +21,7 @@ class Harness {
     this.reverseX = false,
     this.canScrollV = false,
     this.edgeResistance = 1,
+    this.axisDominance = 1,
   }) {
     restart();
   }
@@ -33,6 +34,7 @@ class Harness {
   final bool reverseX;
   final bool canScrollV;
   final double edgeResistance;
+  final double axisDominance;
 
   final YmTurnMachine m = YmTurnMachine();
   Offset focal = viewport.center(Offset.zero);
@@ -54,6 +56,7 @@ class Harness {
       reverseX: reverseX,
       canScrollV: canScrollV,
       edgeResistance: edgeResistance,
+      axisDominance: axisDominance,
     );
   }
 
@@ -182,5 +185,19 @@ void main() {
     h.drag(0, dy: 200);
     expect(h.m.axis, YmTurnAxis.vertical);
     expect(h.m.closeDrag, 0);
+  });
+
+  test('定轴：竖向要赢够倍数才算竖，斜划不被误判', () {
+    // 32 横 / 43 竖（1.34 倍）：纯比大小算竖，1.4 倍门槛算横。
+    final plain = Harness(verticalCloses: true);
+    plain.drag(-32, dy: 43);
+    expect(plain.m.axis, YmTurnAxis.vertical, reason: '1.0 时竖向位移大就算竖');
+    expect(plain.m.drag, 0, reason: '判竖后横向位移不进拖拽');
+
+    final slanted = Harness(verticalCloses: true, axisDominance: 1.4);
+    slanted.drag(-32, dy: 43);
+    expect(slanted.m.axis, YmTurnAxis.horizontal, reason: '没赢够 1.4 倍就按横向翻页');
+    expect(slanted.m.closeDrag, 0, reason: '不落进关闭通道');
+    expect(slanted.m.drag, -32);
   });
 }

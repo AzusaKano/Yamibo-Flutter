@@ -1,9 +1,11 @@
+import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
 import '../../data/cache/ym_cache_store.dart' show YmCache;
 import '../../design/gesture/ym_reader_geometry.dart';
+import '../../design/gesture/ym_turn_feel.dart';
 import '../../design/gesture/ym_turn_machine.dart';
 import '../../design/pressable.dart';
 import '../../design/system_ui.dart' show setReaderImmersive;
@@ -89,7 +91,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
   /* ---------------------------- 翻页机械（公共件） ------------------------- */
 
   // 位移、定轴、阈值判定、弹簧、边界二滑全在状态机里；本文件只读它的输出。
-  final YmTurnMachine _turner = YmTurnMachine();
+  final YmTurnMachine _turner = YmTurnMachine(feel: YmTurnFeel.viewer);
 
   // 弹簧由状态机自持（纯计算），这里只负责按帧喂 dt。
   late final Ticker _turnTicker;
@@ -194,7 +196,16 @@ class ForumImageViewerState extends State<ForumImageViewer>
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, box) => ClipRect(
-                  child: _stage(box.biggest, images),
+                  // 起手死区：默认 panSlop 是 2×18 逻辑像素，斜划要先走完 36px
+                  // 卡片才肯动，前 36px 白划。收到 touchSlop 9（panSlop 18），
+                  // 与阅读器同一档，起手更跟手。
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      gestureSettings:
+                          const DeviceGestureSettings(touchSlop: 9),
+                    ),
+                    child: _stage(box.biggest, images),
+                  ),
                 ),
               ),
             ),
@@ -431,6 +442,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
       edgeDir: _edgeTurnDir(size),
       verticalCloses: true,
       edgeResistance: _turner.feel.blockedTurnResistance,
+      axisDominance: _turner.feel.verticalAxisDominance,
     );
   }
 

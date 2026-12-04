@@ -217,4 +217,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.debugDrag, 0, reason: '松手弹回原位');
   });
+
+  testWidgets('斜划（每帧竖分量都压过横分量）仍按横向翻页，不落进关闭', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final g = await tester.startGesture(const Offset(300, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 20; i++) {
+      await g.moveBy(Offset(-6, i.isEven ? 5 : 7.5));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(state.debugDrag, lessThan(0), reason: '1.34 倍以内的斜划算横划，位移记在横轴上');
+    await g.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(ForumImageViewer), findsOneWidget, reason: '斜划不该关掉查看器');
+    expect(state.debugIndex, 4, reason: '斜划照样翻到下一张');
+  });
+
+  testWidgets('起手死区：手指走 32px 内卡片就得动（panSlop 收到 18）', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final g = await tester.startGesture(const Offset(300, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 16; i++) {
+      await g.moveBy(const Offset(-2, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(state.debugDrag, isNot(0),
+        reason: '默认 panSlop 是 36，滑 32px 卡片纹丝不动；收到 18 后必须先跟上');
+    await g.up();
+    await tester.pumpAndSettle();
+  });
 }

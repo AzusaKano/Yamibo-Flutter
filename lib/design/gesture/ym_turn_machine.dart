@@ -103,6 +103,7 @@ class YmTurnMachine {
   bool _canNext = false;
   bool _canScrollV = false;
   double _edgeResistance = 1;
+  double _axisDominance = 1;
   Size _viewport = Size.zero;
   Offset _startFocal = Offset.zero;
 
@@ -128,6 +129,7 @@ class YmTurnMachine {
     bool reverseX = false,
     bool canScrollV = false,
     double edgeResistance = 1,
+    double axisDominance = 1,
   }) {
     // 上一段动画就地中断：页码增量留在 _committed 里，等宿主 flush 时取走，
     // 绝不在这里丢弃（丢了就等于「动画被打断 = 白滑一格」）。
@@ -150,6 +152,7 @@ class YmTurnMachine {
     _canNext = canTurnNext;
     _canScrollV = canScrollV;
     _edgeResistance = edgeResistance;
+    _axisDominance = axisDominance;
     _viewport = viewport;
     _startFocal = focal;
   }
@@ -212,10 +215,13 @@ class YmTurnMachine {
     }
 
     // 1x 单指：先按首段位移定轴，避免斜着拖时既翻页又滚动。
+    // [axisDominance] 是「竖向要赢多少倍才算竖」：1 就是纯比大小（阅读器口径），
+    // 调大以后斜划（45° 上下）仍按横向翻页，不会因为几像素抖动落进关闭/滚动。
     if (axis == YmTurnAxis.none) {
       final total = focal - _startFocal;
       if (total.distance > feel.axisLockPx) {
-        final wantsVertical = total.dy.abs() > total.dx.abs();
+        final wantsVertical =
+            total.dy.abs() > total.dx.abs() * _axisDominance;
         axis = wantsVertical && (_verticalCloses || _canScrollV)
             ? YmTurnAxis.vertical
             : YmTurnAxis.horizontal;

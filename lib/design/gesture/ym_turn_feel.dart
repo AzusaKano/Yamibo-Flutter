@@ -12,6 +12,7 @@ class YmTurnFeel {
   const YmTurnFeel({
     this.spring = const SpringDescription(mass: 1, stiffness: 380, damping: 30),
     this.axisLockPx = 6,
+    this.verticalAxisDominance = 1,
     this.turnDistanceRatio = 0.18,
     this.turnVelocity = 600,
     this.blockedTurnResistance = 0.3,
@@ -27,12 +28,20 @@ class YmTurnFeel {
   /// 全局唯一的一套。宿主需要不同取值时在调用点覆盖单字段，不要另存一份。
   static const YmTurnFeel standard = YmTurnFeel();
 
+  /// 图片查看器：在 [standard] 上把定轴改成「竖向要赢 1.4 倍」，
+  /// 45° 上下的斜划不会因为几像素抖动落进竖划关闭。
+  static const YmTurnFeel viewer = YmTurnFeel(verticalAxisDominance: 1.4);
+
   /// 翻页 / 回弹的统一弹簧。ζ≈0.77 欠阻尼，收尾有轻微过冲。
   /// 换页与回弹共用一条：视觉落位早于控制器收尾，别把它改成两条曲线。
   final SpringDescription spring;
 
   /// 单指定轴阈值（首段位移超过它才分横竖）。
   final double axisLockPx;
+
+  /// 定轴时竖向要赢横向多少倍，才判成竖向。1 = 纯比大小（阅读器口径）；
+  /// 查看器用 1.4，45° 上下的斜划仍按横向翻页。
+  final double verticalAxisDominance;
 
   /// 横向翻页位移阈值（× 视口宽）。
   final double turnDistanceRatio;
