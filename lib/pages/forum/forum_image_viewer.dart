@@ -88,6 +88,11 @@ class ForumImageViewerState extends State<ForumImageViewer>
   Offset _startOffset = Offset.zero;
   Offset _startFocal = Offset.zero;
 
+  /// 最近一次 update 看到的指针数（阅读器同名）。松手判定惯性要用它：
+  /// `ScaleEndDetails.velocity` 取的是**刚抬起那根手指**的速度，两指外扩时
+  /// 轻松上千 px/s —— 捏合结束若照单全收，图会被甩出去一段。
+  int _lastPointers = 1;
+
   /* ---------------------------- 翻页机械（公共件） ------------------------- */
 
   // 位移、定轴、阈值判定、弹簧、边界二滑全在状态机里；本文件只读它的输出。
@@ -427,6 +432,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
     _zoomCtrl.stop();
     _stopPanInertia();
     _flushTurn();
+    _lastPointers = d.pointerCount;
     _startScale = _scale;
     _startOffset = _clampOffset(_offset, size, _scale);
     _offset = _startOffset;
@@ -447,6 +453,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
   }
 
   void _onScaleUpdate(ScaleUpdateDetails d, Size size) {
+    _lastPointers = d.pointerCount;
     _turner.update(
       focal: d.localFocalPoint,
       delta: d.focalPointDelta,
@@ -503,7 +510,9 @@ class ForumImageViewerState extends State<ForumImageViewer>
         }
         _offset = _clampOffset(_offset, size, _scale);
       });
-      if (pointers <= 1) _startPanInertia(d, size);
+      // 只有全程单指的平移才接惯性：捏合松手时 `d.velocity` 是那根手指自己的
+      // 速度（两指外扩上千），拿它去甩图就是"松手后图自己飘一段"。
+      if (pointers <= 1 && _lastPointers <= 1) _startPanInertia(d, size);
     }
   }
 
@@ -624,6 +633,10 @@ class ForumImageViewerState extends State<ForumImageViewer>
   /// 当前缩放倍率（测试用）。
   @visibleForTesting
   double get debugScale => _scale;
+
+  /// 当前放大态平移量（测试用：量松手后会不会自己再漂一段）。
+  @visibleForTesting
+  Offset get debugOffset => _offset;
 }
 
 /// 顶栏：左关右计数（草稿 `yf-viewer-x`；34 圆按触控红线升到 42，拆件表 V-8）。

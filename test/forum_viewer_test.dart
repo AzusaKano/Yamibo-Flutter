@@ -274,4 +274,61 @@ void main() {
     expect(state.debugScale, greaterThan(1.5), reason: '放大后的倍率不许被拍回 1x');
     expect(find.byType(ForumImageViewer), findsOneWidget);
   });
+
+  /// 两指外扩到约 4x；带时间戳是为了让 VelocityTracker 真有样本
+  /// （不带时间戳时松手速度恒为 0，甩动路径根本走不到，测了也白测）。
+  Future<(TestGesture, TestGesture)> pinch3x(WidgetTester tester) async {
+    final a = await tester.startGesture(const Offset(170, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    final b = await tester.startGesture(const Offset(190, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 6; i++) {
+      final ts = Duration(milliseconds: 16 + 10 * i);
+      await a.moveTo(Offset(170 - 11.0 * (i + 1), 400), timeStamp: ts);
+      await b.moveTo(Offset(190 + 11.0 * (i + 1), 400), timeStamp: ts);
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    return (a, b);
+  }
+
+  testWidgets('捏合松手：不把抬指速度当甩动，图不自己飘一段', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinch3x(tester);
+    final before = state.debugOffset;
+
+    await tester.pump(const Duration(milliseconds: 4));
+    // 两指先后松开（中间不留拖动）：整手作废，位移不许再变
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 8));
+    expect(state.debugOffset, before, reason: '抬第一根手指时就该停止接惯性');
+    await b.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(state.debugOffset, before, reason: '松手后图不能自己再漂一段');
+    expect(state.debugIndex, 3);
+  });
+
+  testWidgets('捏合后抬一指：剩下那指按普通单指拖动接管', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinch3x(tester);
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 8));
+    final p0 = state.debugOffset;
+
+    var bx = 190 + 66.0;
+    for (var i = 0; i < 6; i++) {
+      bx -= 12;
+      await b.moveTo(Offset(bx, 400),
+          timeStamp: Duration(milliseconds: 200 + 16 * i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final p1 = state.debugOffset;
+    expect(p1.dx - p0.dx, lessThan(-40), reason: '剩下的手指要能拖动图片');
+    await b.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(state.debugOffset.dx, lessThan(p1.dx), reason: '单指松手照常有惯性');
+  });
 }

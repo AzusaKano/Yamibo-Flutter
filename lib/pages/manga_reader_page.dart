@@ -601,7 +601,9 @@ class _MangaReaderPageState extends State<MangaReaderPage>
           _offset = _clampToBase(_offset, size, _scale);
         }
       });
-      // 单指拖动松手才有惯性；捏合结束（两指）不抛。
+      // 只有全程单指的平移才接惯性。`pointers` 是**最后一次 update 的指针数**
+      // （不是松手后的剩余数），捏合收尾时它是 2，所以不会把刚抬起那根手指的
+      // 速度当成甩动，图不会在松手后自己再飘一段。
       if (_zoomed && pointers <= 1) _startPanInertia(d, size);
       return;
     }
