@@ -20,6 +20,8 @@ class YmTurnFeel {
     this.closeVelocity = 900,
     this.zoomMin = 1,
     this.zoomMax = 4,
+    this.overshrinkMin = 0.9,
+    this.overshrinkResistance = 0.3,
     this.doubleTapZoom = 2,
     this.collapseBelow = 1.05,
     this.zoomAnimDuration = const Duration(milliseconds: 220),
@@ -62,6 +64,17 @@ class YmTurnFeel {
   /// 缩放上下限。
   final double zoomMin;
   final double zoomMax;
+
+  /// 过缩下限：捏到 [zoomMin] 以后还能再缩到的最小倍率。
+  ///
+  /// **真机手感参数，可调**。过缩区不是「花活」：倍率被死钳在 1x 时，手指继续
+  /// 内收屏幕毫无反应，用户体感是「卡了 / 没识别」，于是再加力，反而更容易撞出
+  /// 误操作。给边界留一点点可动的余量，手就知道「已经到底了」。松手回 [zoomMin]。
+  final double overshrinkMin;
+
+  /// 过缩小区的阻尼系数：**真机手感参数，可调**。
+  /// 小于 1 时，越过 [zoomMin] 的那段增量按这个系数打折（1 就是不打折）。
+  final double overshrinkResistance;
 
   /// 双击放大到的倍率（再双击回到 [zoomMin]）。
   final double doubleTapZoom;

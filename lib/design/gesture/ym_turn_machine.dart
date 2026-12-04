@@ -113,7 +113,17 @@ class YmTurnMachine {
   bool _turnDrag = false;
 
   /// 本手出现过第二根手指（捏合）。见 [end] 开头的守卫。
+  ///
+  /// **整手锁页**：只要这一手出现过第二根手指，直到所有手指离开屏幕都不许换页。
+  /// 记号只在 [end] 收到 `pointerCount == 0`（整手真的结束）和 [flush] 两处清。
   bool _sawMultiPointer = false;
+
+  /// 这一手还锁着（见过第二根手指、手指尚未全部离开）。
+  ///
+  /// 宿主在 `onScaleStart` 里据此认出「同一手的重开」：抬走一根手指后，剩下的
+  /// 那根一移动 Flutter 就会再派发一次 `onStart`（`_reconfigure` 把状态放回
+  /// accepted）。那次**不能**走 flush，否则锁被擦掉，剩下的手指照样能翻页。
+  bool get handLocked => _sawMultiPointer;
 
   /* -------------------------------- 入口 --------------------------------- */
 
@@ -156,7 +166,9 @@ class YmTurnMachine {
     _canScrollV = canScrollV;
     _edgeResistance = edgeResistance;
     _axisDominance = axisDominance;
-    _sawMultiPointer = pointerCount > 1;
+    // 「或上」不是赋值：抬走一根手指后，剩下那根的下一次移动会触发新的
+    // begin（Flutter 在同一物理手势里重派 onStart），记号不许被擦成 false。
+    _sawMultiPointer = _sawMultiPointer || pointerCount > 1;
     _viewport = viewport;
     _startFocal = focal;
   }
@@ -256,7 +268,7 @@ class YmTurnMachine {
     }
   }
 
-  void end({required Offset velocity}) {
+  void end({required Offset velocity, required int pointerCount}) {
     _settled = false;
     _canceled = false;
     final w = _viewport.width;
@@ -265,8 +277,13 @@ class YmTurnMachine {
     // 捏合（本手见过两指）松手：不判位移、也不判速度，位移与缩放全交宿主。
     // 否则从 1x 开始捏合时 [begin] 记下的 zoomed 快照是 false，会一路落到横向
     // 判定；位移为 0 但抬指速度上千，直接判成翻页。
+    //
+    // **整手锁页**：两根手指抬起有先后（两指捏合后快速抽手），慢的那根离屏前
+    // 会先收到一次 `pointerCount == 1` 的 end，随后它的横向蹭动还会重新 begin。
+    // 所以这里只有「手指全离开」（pointerCount == 0）才清记号；中途抬走一根时
+    // 记号粘住，期间任何 end 都不判位移、不判速度、不换页。
     if (_sawMultiPointer) {
-      _sawMultiPointer = false;
+      if (pointerCount == 0) _sawMultiPointer = false;
       drag = 0;
       closeDrag = 0;
       _turnDrag = false;

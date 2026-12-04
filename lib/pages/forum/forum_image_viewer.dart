@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
@@ -201,16 +200,10 @@ class ForumImageViewerState extends State<ForumImageViewer>
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, box) => ClipRect(
-                  // 起手死区：默认 panSlop 是 2×18 逻辑像素，斜划要先走完 36px
-                  // 卡片才肯动，前 36px 白划。收到 touchSlop 9（panSlop 18），
-                  // 与阅读器同一档，起手更跟手。
-                  child: MediaQuery(
-                    data: MediaQuery.of(context).copyWith(
-                      gestureSettings:
-                          const DeviceGestureSettings(touchSlop: 9),
-                    ),
-                    child: _stage(box.biggest, images),
-                  ),
+                  // 起手死区走默认 panSlop（2×18 = 36 逻辑像素，≈8mm）：
+                  // 与漫画阅读器同档。第 2 期曾按「阅读器是 18」的错误注释收到 18，
+                  // 2026-12-04 用户拍板退回默认 36，不再在这里覆盖指针手势参数。
+                  child: _stage(box.biggest, images),
                 ),
               ),
             ),
@@ -404,6 +397,17 @@ class ForumImageViewerState extends State<ForumImageViewer>
     });
   }
 
+  /// 过缩回弹：从当前倍率平滑回 [YmTurnFeel.zoomMin]。
+  /// 直接复用双击缩放那套（同一控制器、同一 easeOutCubic、同一 220ms）。
+  void _returnFromOvershrink(Size size) {
+    final off0 = _offset;
+    _zoomFromScale = _scale;
+    _zoomFromOffset = off0;
+    _zoomToScale = _turner.feel.zoomMin;
+    _zoomToOffset = _clampOffset(off0, size, _turner.feel.zoomMin);
+    _zoomCtrl.forward(from: 0);
+  }
+
   /* ------------------------------- 手势入口 ------------------------------ */
 
   void _onDoubleTapDown(TapDownDetails d, Size size) {
@@ -431,7 +435,10 @@ class ForumImageViewerState extends State<ForumImageViewer>
   void _onScaleStart(ScaleStartDetails d, Size size) {
     _zoomCtrl.stop();
     _stopPanInertia();
-    _flushTurn();
+    // 抬走一根手指后，剩下那根一移动 Flutter 会再派发一次 onStart（同一物理
+    // 手势里）。那一手不能 flush：flush 会擦掉「整手锁页」的记号，剩下的手指
+    // 就能把这一手划成翻页。位移在锁住时已被状态机清零，跳过 flush 不会留残影。
+    if (!_turner.handLocked) _flushTurn();
     _lastPointers = d.pointerCount;
     _startScale = _scale;
     _startOffset = _clampOffset(_offset, size, _scale);
@@ -467,8 +474,16 @@ class ForumImageViewerState extends State<ForumImageViewer>
     }
     if (d.pointerCount >= 2 || _zoomed) {
       // 放大态单指 = 平移；两指 = 捏合缩放（锚点公式与双击共用一份）
-      final next =
-          (_startScale * d.scale).clamp(_turner.feel.zoomMin, _turner.feel.zoomMax);
+      final feel = _turner.feel;
+      // 两指才是捏合；单指（放大态平移、或捏合后剩下那根）倍率不动
+      final raw = d.pointerCount >= 2 ? _startScale * d.scale : _startScale;
+      // 过缩：越过 zoomMin 的那一段按 overshrinkResistance 打折（越缩越沉），
+      // 下限 overshrinkMin —— 手指继续内收时画面还肯动一点，手就摸得到边界，
+      // 不会因为「完全没反应」再加力。松手在 _onScaleEnd 里平滑回 zoomMin。
+      final next = (raw < feel.zoomMin
+              ? feel.zoomMin - (feel.zoomMin - raw) * feel.overshrinkResistance
+              : raw)
+          .clamp(feel.overshrinkMin, feel.zoomMax);
       final offset = ymAnchorOffset(
         startFocal: _startFocal,
         focal: d.localFocalPoint,
@@ -488,7 +503,7 @@ class ForumImageViewerState extends State<ForumImageViewer>
 
   void _onScaleEnd(ScaleEndDetails d, Size size) {
     final pointers = d.pointerCount;
-    _turner.end(velocity: d.velocity.pixelsPerSecond);
+    _turner.end(velocity: d.velocity.pixelsPerSecond, pointerCount: pointers);
     if (_turner.takeCloseRequest()) {
       Navigator.of(context).pop();
       return;
@@ -500,6 +515,16 @@ class ForumImageViewerState extends State<ForumImageViewer>
     }
     if (_turner.phase == YmTurnPhase.settling) {
       _runTurnTicker();
+      return;
+    }
+    // 过缩松手：缩到 1x 以下就平滑回 1x —— 复用双击那套控制器与插值字段
+    // （_zoomFromScale/_zoomToScale + easeOutCubic + 220ms），不另起一套动画，
+    // 也不做过冲。不按「手指全抬完」判：抬手后剩下那根如果一动不动，Flutter
+    // 不会再派发第二次 onEnd（`_reconfigure` 只在 started 时派发），等它等于
+    // 永不回弹。所以任何一次 end 只要倍率还在 1x 以下就起回弹；手指继续动的话
+    // 下一次 onScaleStart 会把动画停掉，倍率就地接管。
+    if (!_zoomed && _scale < _turner.feel.zoomMin) {
+      _returnFromOvershrink(size);
       return;
     }
     // 放大态松手：低于 1.05 收回 1x，否则钳住位移；单指拖动松手接惯性

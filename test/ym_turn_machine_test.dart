@@ -83,7 +83,7 @@ void main() {
   test('flush：决定翻页后立刻结算，页码差值写定且位移归零', () {
     final h = Harness();
     h.drag(-200);
-    h.m.end(velocity: Offset.zero);
+    h.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(h.m.phase, YmTurnPhase.turning, reason: '过阈值即进入转场');
     expect(h.m.committedDelta, 1, reason: '决定即提交，不等动画跑完');
     expect(h.m.drag, isNot(0), reason: '动画还没跑，位移仍在途中');
@@ -98,14 +98,14 @@ void main() {
 
   test('速度承接：位移近零时，甩动方向决定翻哪一页，弹簧朝同侧走', () {
     final forward = Harness();
-    forward.m.end(velocity: const Offset(-1200, 0));
+    forward.m.end(pointerCount: 0, velocity: const Offset(-1200, 0));
     expect(forward.m.committedDelta, 1, reason: '向左甩 = 下一页');
     expect(forward.m.phase, YmTurnPhase.turning);
     forward.m.advance(0.05);
     expect(forward.m.drag, lessThan(0), reason: '弹簧目标在 −屏宽');
 
     final back = Harness();
-    back.m.end(velocity: const Offset(1200, 0));
+    back.m.end(pointerCount: 0, velocity: const Offset(1200, 0));
     expect(back.m.committedDelta, -1, reason: '向右甩 = 上一页');
     back.m.advance(0.05);
     expect(back.m.drag, greaterThan(0), reason: '弹簧目标在 +屏宽');
@@ -114,13 +114,13 @@ void main() {
   test('阈值边界：0.179 屏宽不翻、0.181 屏宽翻（turnDistanceRatio 生效）', () {
     final under = Harness();
     under.drag(-(viewport.width * 0.179));
-    under.m.end(velocity: Offset.zero);
+    under.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(under.m.committedDelta, 0);
     expect(under.m.phase, YmTurnPhase.settling, reason: '不过阈值走回弹');
 
     final over = Harness();
     over.drag(-(viewport.width * 0.181));
-    over.m.end(velocity: Offset.zero);
+    over.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(over.m.committedDelta, 1);
     expect(over.m.phase, YmTurnPhase.turning);
   });
@@ -130,7 +130,7 @@ void main() {
     for (var i = 0; i < 3; i++) {
       h.restart();
       h.drag(50); // 400×0.18 = 72 的阈值以内
-      h.m.end(velocity: Offset.zero);
+      h.m.end(pointerCount: 0, velocity: Offset.zero);
       expect(h.m.committedDelta, 0, reason: '第 ${i + 1} 次不该翻页');
       h.settleFrames();
       expect(h.m.drag, 0, reason: '回弹必须真的落回 0');
@@ -158,7 +158,7 @@ void main() {
     expect(h.m.turnDrag, isTrue);
     expect(h.m.drag, -40);
     h.drag(-80); // 一共 120 > 400×0.18
-    h.m.end(velocity: Offset.zero);
+    h.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(h.m.committedDelta, 1);
   });
 
@@ -167,20 +167,20 @@ void main() {
     h.drag(-200);
     expect(h.m.turnDrag, isFalse);
     expect(h.m.drag, 0, reason: '放大态位移归宿主平移，状态机不记账');
-    h.m.end(velocity: Offset.zero);
+    h.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(h.m.committedDelta, 0);
   });
 
   test('竖划：关闭宿主过阈值给 closeRequested，不过阈值弹回', () {
     final close = Harness(verticalCloses: true);
     close.drag(0, dy: 200);
-    close.m.end(velocity: Offset.zero);
+    close.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(close.m.takeCloseRequest(), isTrue);
     expect(close.m.closeRequested, isFalse, reason: '取走即清');
 
     final back = Harness(verticalCloses: true);
     back.drag(0, dy: 60);
-    back.m.end(velocity: Offset.zero);
+    back.m.end(pointerCount: 0, velocity: Offset.zero);
     expect(back.m.closeRequested, isFalse);
     back.settleFrames();
     expect(back.m.closeDrag, 0);
@@ -211,7 +211,7 @@ void main() {
     final h = Harness();
     h.dragWith(2, -30);
     h.dragWith(2, -30);
-    h.m.end(velocity: const Offset(-1200, 0));
+    h.m.end(pointerCount: 0, velocity: const Offset(-1200, 0));
     expect(h.m.committedDelta, 0, reason: '两指外扩的抬指速度不许当甩动');
     expect(h.m.animating, isFalse, reason: '没有弹簧要跑');
     expect(h.m.phase, YmTurnPhase.idle);
@@ -222,12 +222,86 @@ void main() {
     final h = Harness();
     h.dragWith(2, -30);
     h.dragWith(2, -30);
-    h.m.end(velocity: const Offset(300, 0));
+    h.m.end(pointerCount: 0, velocity: const Offset(300, 0));
     expect(h.m.animating, isFalse, reason: '速度不够翻页时也不许起回弹弹簧');
     for (var i = 0; i < 30; i++) {
       h.m.advance(1 / 60);
       expect(h.m.drag, 0, reason: '第 ${i + 1} 帧：位移应恒为 0');
     }
     expect(h.m.phase, YmTurnPhase.idle);
+  });
+
+  /// 同一物理手势里重新起手（抬走一根后剩下那根移动，Flutter 重派 onStart）。
+  /// 刻意**不** flush：宿主会自己判断该不该 flush（见 [YmTurnMachine.handLocked]）。
+  void reopen(YmTurnMachine m, Offset focal, {bool zoomed = false}) {
+    m.begin(
+      pointerCount: 1,
+      focal: focal,
+      viewport: viewport,
+      zoomed: zoomed,
+      scale: 1,
+      canTurnPrev: true,
+      canTurnNext: true,
+    );
+  }
+
+  test('整手锁页：抬走一根手指的那次 end 不判翻页', () {
+    final h = Harness();
+    h.dragWith(2, -30);
+    h.dragWith(2, -30);
+    // 两指捏合后快速抽手：先抬走一根，速度上千也是「这根自己的速度」
+    h.m.end(pointerCount: 1, velocity: const Offset(-1200, 0));
+    expect(h.m.committedDelta, 0, reason: '抬走一根不算整手结束，不许判速度翻页');
+    expect(h.m.handLocked, isTrue, reason: '手指没全离开，锁必须粘住');
+  });
+
+  test('整手锁页：抬走一根后，剩下那根被重开的新手势滑到天边也不翻页', () {
+    final h = Harness();
+    h.dragWith(2, -30);
+    h.dragWith(2, -30);
+    h.m.end(pointerCount: 1, velocity: const Offset(-1200, 0));
+    // 剩下那根重新起手（同一物理手势内 onStart 再派发一次），横滑 200px（阈值 72）
+    reopen(h.m, viewport.center(Offset.zero));
+    h.drag(-200);
+    h.m.end(pointerCount: 0, velocity: const Offset(-900, 0));
+    expect(h.m.committedDelta, 0,
+        reason: '整手锁页：这一手出现过两指，直到手指全离开都不许换页');
+    expect(h.m.drag, 0, reason: '锁住时位移清零，不留给下一帧');
+    expect(h.m.handLocked, isFalse, reason: '手指全离开，锁释放');
+  });
+
+  test('整手锁页：捏合缩回 1x 后，慢手指抽手前的蹭动不许翻页', () {
+    final h = Harness();
+    h.m.begin(
+      pointerCount: 2,
+      focal: viewport.center(Offset.zero),
+      viewport: viewport,
+      zoomed: false,
+      canTurnPrev: true,
+      canTurnNext: true,
+    );
+    for (var i = 0; i < 3; i++) {
+      h.dragWith(2, 0);
+    }
+    h.m.end(pointerCount: 1, velocity: const Offset(-1100, 0));
+    // 倍率已缩回 1x，状态机这一手的 zoomed 快照仍是 false：慢手指的横蹭
+    // 会一路落进横向判定，重开时若把记号擦掉就直接误翻页。
+    reopen(h.m, viewport.center(Offset.zero));
+    h.drag(-60);
+    h.m.end(pointerCount: 0, velocity: const Offset(-900, 0));
+    expect(h.m.committedDelta, 0, reason: '缩回 1x 后的抽手蹭动不许翻页');
+  });
+
+  test('整手锁页不是死锁：手指全离开后，下一手照常翻页', () {
+    final h = Harness();
+    h.dragWith(2, -30);
+    h.m.end(pointerCount: 1, velocity: const Offset(-1200, 0));
+    h.m.end(pointerCount: 0, velocity: Offset.zero);
+    expect(h.m.handLocked, isFalse);
+    // 新手势：宿主照规矩先 flush 再 begin
+    h.restart();
+    h.drag(-200);
+    h.m.end(pointerCount: 0, velocity: Offset.zero);
+    expect(h.m.committedDelta, 1, reason: '锁只锁这一手，下一手必须恢复正常翻页');
   });
 }

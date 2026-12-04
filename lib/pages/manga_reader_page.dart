@@ -585,7 +585,10 @@ class _MangaReaderPageState extends State<MangaReaderPage>
     final pointers = _lastPointers;
     _lastPointers = 0;
     final wasAxis = _turner.axis;
-    _turner.end(velocity: d.velocity.pixelsPerSecond);
+    _turner.end(
+      velocity: d.velocity.pixelsPerSecond,
+      pointerCount: d.pointerCount,
+    );
     // 翻页 / 回弹弹簧上场（含放大态第二滑的两条分支）：先跑 ticker 再说。
     if (_turner.animating) {
       _runTurnTicker();

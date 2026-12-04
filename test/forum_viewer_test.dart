@@ -4,6 +4,7 @@
 // 取图请求头的正确性只能在真机上确认，不在测试环境验。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yamibo_flutter/design/gesture/ym_turn_feel.dart';
 import 'package:yamibo_flutter/design/gesture/ym_turn_machine.dart';
 import 'package:yamibo_flutter/design/theme.dart';
 import 'package:yamibo_flutter/pages/forum/forum_image_viewer.dart';
@@ -235,17 +236,27 @@ void main() {
     expect(state.debugIndex, 4, reason: '斜划照样翻到下一张');
   });
 
-  testWidgets('起手死区：手指走 32px 内卡片就得动（panSlop 收到 18）', (tester) async {
+  testWidgets('起手死区：默认 panSlop 36（不再覆盖），24px 内不动、过 28px 才跟手',
+      (tester) async {
     await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
     final state = stateOf(tester);
     final g = await tester.startGesture(const Offset(300, 400));
     await tester.pump(const Duration(milliseconds: 16));
-    for (var i = 0; i < 16; i++) {
+    // 前 24px：默认死区里，画面一动不动（第 2 期收到 18 时这里就该跟上了）
+    for (var i = 0; i < 12; i++) {
       await g.moveBy(const Offset(-2, 0));
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(state.debugDrag, isNot(0),
-        reason: '默认 panSlop 是 36，滑 32px 卡片纹丝不动；收到 18 后必须先跟上');
+    expect(state.debugDrag, 0,
+        reason: '默认 panSlop 36：走 24px 卡片还不动（死区没被偷偷收紧）');
+    // 继续走到 40px：死区吃掉前段，起步后位移只剩余量，不是 1:1 全跟手
+    for (var i = 0; i < 8; i++) {
+      await g.moveBy(const Offset(-2, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(state.debugDrag, isNot(0), reason: '过死区后必须跟手');
+    expect(state.debugDrag.abs(), lessThan(24 - 8),
+        reason: '40px 里前段被死区吃掉，只剩越过死区的那点余量');
     await g.up();
     await tester.pumpAndSettle();
   });
@@ -330,5 +341,102 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(state.debugOffset.dx, lessThan(p1.dx), reason: '单指松手照常有惯性');
+  });
+
+  /// 两指内收到约 0.43x（跨度 140 → 60）；带时间戳让速度样本真实。
+  Future<(TestGesture, TestGesture)> pinchIn(WidgetTester tester) async {
+    final a = await tester.startGesture(const Offset(110, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    final b = await tester.startGesture(const Offset(250, 400));
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 5; i++) {
+      final ts = Duration(milliseconds: 16 + 10 * i);
+      await a.moveTo(Offset(110 + 8.0 * (i + 1), 400), timeStamp: ts);
+      await b.moveTo(Offset(250 - 8.0 * (i + 1), 400), timeStamp: ts);
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    return (a, b);
+  }
+
+  testWidgets('整手锁页：捏合缩小后抬走一根，剩下那根再横滑 120px 也不翻页', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinchIn(tester);
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    // 剩下的那根继续左滑 120px（阈值 0.18×360 ≈ 65，早该翻了）
+    var bx = 250 - 40.0;
+    for (var i = 0; i < 6; i++) {
+      bx -= 20;
+      await b.moveTo(Offset(bx, 400),
+          timeStamp: Duration(milliseconds: 200 + 16 * i));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await b.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(state.debugIndex, 3, reason: '整手锁页：这一手出现过两指，全抬完前不许换页');
+    expect(state.debugScale, closeTo(1, 0.001), reason: '过缩松手要回到 1x');
+    expect(find.text('4 / 7'), findsOneWidget);
+  });
+
+  testWidgets('过缩反馈：内收到极限卡在 overshrinkMin，不会无限缩小', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinchIn(tester);
+    // 再狠一点：继续内收，倍率必须被 overshrinkMin 卡住
+    for (var i = 0; i < 6; i++) {
+      final ts = Duration(milliseconds: 120 + 10 * i);
+      await a.moveTo(Offset(150 + 4.0 * (i + 1), 400), timeStamp: ts);
+      await b.moveTo(Offset(210 - 4.0 * (i + 1), 400), timeStamp: ts);
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    final floor = YmTurnFeel.viewer.overshrinkMin - 0.001;
+    expect(state.debugScale, greaterThanOrEqualTo(floor));
+    expect(state.debugScale, lessThan(1), reason: '手指还在屏上，过缩量先留着');
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    await b.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('过缩期间横滑：位移在状态机里记账，但页码不动', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinchIn(tester);
+    expect(state.debugScale, lessThan(1), reason: '先确认真的进过缩区');
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    var bx = 250 - 40.0;
+    for (var i = 0; i < 8; i++) {
+      bx -= 20;
+      await b.moveTo(Offset(bx, 400),
+          timeStamp: Duration(milliseconds: 200 + 16 * i));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(state.debugIndex, 3, reason: '第 ${i + 1} 帧：过缩期间不许换页');
+    }
+    await b.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(state.debugIndex, 3);
+  });
+
+  testWidgets('过缩松手：220ms 内平滑回 1x，位移回到钳制区', (tester) async {
+    await pumpViewer(tester, const ForumImageViewer(images: seven, initial: 3));
+    final state = stateOf(tester);
+    final (a, b) = await pinchIn(tester);
+    await a.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    await b.up();
+    await tester.pump();
+    expect(state.debugScale, lessThan(1), reason: '刚抬手时还在过缩区');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(state.debugScale, closeTo(1, 0.001), reason: '回弹终点必须是 1x');
+    expect(state.debugOffset.dx, closeTo(0, 0.01), reason: '1x 下不许留平移量');
+    expect(state.debugOffset.dy, closeTo(0, 0.01));
+    expect(state.debugIndex, 3);
   });
 }
