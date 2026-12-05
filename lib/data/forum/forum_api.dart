@@ -414,10 +414,10 @@ String _profileTarget(String uid) =>
 
 /// 拼空间页地址。**看别人的资料不要带 `mycenter=1`**。
 ///
-/// 实测（2026-12-03）：被封禁用户的空间对他人是「不可访问」，带 `mycenter=1` 请求
-/// `…&uid=341295&mycenter=1&mobile=2` 时站点 302 到 `…&uid=<我自己>&do=profile&mycenter=1`
-/// —— 直接把人送到自己的资料页。浏览器访问同一个人的空间用的是
-/// `home.php?mod=space&uid=341295&mobile=2`（不带 mycenter），能正常拿到页面。
+/// 实测（2026-12-03）：对他人不可访问的账号，带 `mycenter=1` 请求
+/// `…&uid=<对方>&mycenter=1&mobile=2` 时站点 302 到 `…&uid=<我自己>&do=profile&mycenter=1`
+/// —— 直接把人送到自己的资料页。浏览器访问对方空间用的是
+/// `home.php?mod=space&uid=<对方>&mobile=2`（不带 mycenter），能正常拿到页面。
 ///
 /// `mycenter=1` 只留给「看我自己的资料」：那一页才有设置入口 / `btn_exit`，
 /// 也是判断「这是我自己的页」的依据。

@@ -351,7 +351,7 @@ ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? 
 
   final blocks = parseForumBlocks(bodyHtml);
 
-  // 正文图：排除表情（smilieid）与头像区
+  // 正文图：排除表情（smilieid）与头像区；站点素材（filetype 图标等）同样不算帖子图
   final images = <String>[];
   for (final m in _all(bodyHtml, RegExp(r'<img[^>]*>'))) {
     final tag = m.group(0)!;
@@ -359,7 +359,8 @@ ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? 
     final src = _first(tag, RegExp(r'''src="([^"]+)"'''));
     if (src == null || src.isEmpty) continue;
     final abs = absolute(src);
-    if (abs.isNotEmpty && !images.contains(abs)) images.add(abs);
+    if (abs.isEmpty || _isSiteAsset(abs) || images.contains(abs)) continue;
+    images.add(abs);
   }
 
   // 点评区：comment_PID 起，到 评分标题 / 评分表 前
@@ -548,10 +549,16 @@ final _alignDivRe =
 final _inlineTagRe = RegExp(
   r'<a\s[^>]*?href="(?<href>[^"]+)"[^>]*?(?<selfclose>/?)>'
   r'|</a\s*>'
+  r'|<img\b(?<img>[^>]*)>'
   r'|<(?<open>strong|b|em|i|u|strike|s|font)\b(?<attrs>[^>]*)>'
   r'|</(?<close>strong|b|em|i|u|strike|s|font)\s*>',
   caseSensitive: false,
 );
+
+/// 站点自身素材（`/static/image/…`：附件文件类型图标、表情、模板 UI 图标）。
+/// 这些不是帖子图，不能进 [ForumPost.images]——图片查看器 / 收藏夹封面 /
+/// 离线下载都吃这个列表，混进 32px 的 `filetype/zip.gif` 就是多一张假图。
+bool _isSiteAsset(String url) => url.contains('/static/image/');
 
 /// 块级锚点种类。
 enum _BlockKind { attachment, collapse, quote, image, divider }
@@ -724,7 +731,7 @@ _BlockAnchor? _nextAnchor(String html, int from, Set<String> seenImages) {
     final src = _first(tag, RegExp(r'src="([^"]+)"'));
     if (src == null || src.isEmpty) continue;
     final url = absolute(decodeEntities(src));
-    if (url.isEmpty || seenImages.contains(url)) continue;
+    if (url.isEmpty || _isSiteAsset(url) || seenImages.contains(url)) continue;
     final caption =
         decodeEntities(_first(tag, RegExp(r'alt="([^"]*)"')) ?? '').trim();
     take(_BlockAnchor(_BlockKind.image, start, end,
@@ -871,7 +878,8 @@ List<ForumInline> parseForumInlines(String html) {
     final href = hrefNow();
     if (out.isNotEmpty) {
       final last = out.last;
-      final sameKind = last.isLink == (href != null) &&
+      final sameKind = last.imageUrl.isEmpty &&
+          last.isLink == (href != null) &&
           (!last.isLink || last.href == href) &&
           last.style == style;
       if (sameKind) {
@@ -909,6 +917,25 @@ List<ForumInline> parseForumInlines(String html) {
         final href = decodeEntities(hrefRaw).trim();
         if (href.startsWith('http')) {
           stack.add(_StyleFrame('a', ForumInlineStyle.none, href: href));
+        }
+      }
+      continue;
+    }
+
+    final imgAttrs = m.namedGroup('img');
+    if (imgAttrs != null) {
+      // 内联图只认表情（站点给表情标 `smilieid`）。正文大图在块扫描阶段已经切成
+      // 图块，所以落到段落里的非表情 img 是站点素材（附件图标 / 模板图标），丢掉。
+      if (imgAttrs.contains('smilieid')) {
+        final srcRaw = _first(imgAttrs, RegExp(r'''src\s*=\s*"([^"]+)"'''));
+        final url = srcRaw == null ? '' : absolute(decodeEntities(srcRaw));
+        if (url.isNotEmpty) {
+          out.add(ForumInline.image(
+            url,
+            style: styleNow(),
+            smilieId:
+                _first(imgAttrs, RegExp(r'''smilieid\s*=\s*"(\d+)"''')) ?? '',
+          ));
         }
       }
       continue;

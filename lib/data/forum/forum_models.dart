@@ -289,13 +289,27 @@ class ForumInlineStyle {
       'sizeStep: $sizeStep, spoiler: $spoiler)';
 }
 
-/// 正文内联片段：纯文字或链接。链接文本是剥干净标签的纯文字
+/// 正文内联片段：纯文字 / 链接 / 内联表情图。链接文本是剥干净标签的纯文字
 ///（站点有 `<font color>` 包链接文本的形状，剥到文本），[href] 已实体解码。
+///
+/// 内联表情（站点 `<img smilieid="…">`）走 [ForumInline.image]：它**只**存在于
+/// 段落里，永远不进 [ForumPost.images]——后者是「看图」与封面取图的数据源，
+/// 不能让几十像素的表情混进图片查看器（见 `forum_collection_cover.dart`）。
 class ForumInline {
   const ForumInline.text(this.text, {this.style = ForumInlineStyle.none})
-      : href = null;
+      : href = null,
+        imageUrl = '',
+        smilieId = '';
   const ForumInline.link(this.text, this.href,
-      {this.style = ForumInlineStyle.none});
+      {this.style = ForumInlineStyle.none})
+      : imageUrl = '',
+        smilieId = '';
+
+  /// 内联表情图（[imageUrl] 绝对地址，[smilieId] 站点表情号，可空）。
+  const ForumInline.image(this.imageUrl,
+      {this.style = ForumInlineStyle.none, this.smilieId = ''})
+      : text = '',
+        href = null;
 
   final String text;
 
@@ -305,7 +319,15 @@ class ForumInline {
   /// 内联样式位（0.1.35 起；旧调用点不传即 none，语义不变）。
   final ForumInlineStyle style;
 
+  /// 内联表情图地址（空串 = 本片段不是图）。
+  final String imageUrl;
+
+  /// 站点表情号（`smilieid` 属性；非表情片段为空串）。
+  final String smilieId;
+
   bool get isLink => href != null && href!.isNotEmpty;
+
+  bool get isImage => imageUrl.isNotEmpty;
 }
 
 /// 引用块数据。引用头按「作者 发表于 时间」拆开，拆不开整行给 [author]——不编；

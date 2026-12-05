@@ -19,8 +19,10 @@ double _scaled(double base, double unit) => base * unit / YmFont.body15;
 /// 分割线、原位图、折叠块（可递归）、附件行。
 ///
 /// 链接 / 引用头用 `TextSpan` + `TapGestureRecognizer`（**不用 WidgetSpan**：
-/// 长链接文本要能跨行折行，WidgetSpan 折不了）；手势与剧透展开态都归本件管理，
-/// 所以是 Stateful。块与块之间统一 8px（引用块自带的内距不算）。
+/// 长链接文本要能跨行折行，WidgetSpan 折不了）；唯一例外是内联表情图
+/// （`ForumInline.image`），它是钉死尺寸的原子单元，见 [_imageSpan]。
+/// 手势与剧透展开态都归本件管理，所以是 Stateful。块与块之间统一 8px
+///（引用块自带的内距不算）。
 ///
 /// 第十五期起支持**分页模式**的三根插线（都是可选，不传 = 滚动模式现状）：
 /// 剧透展开态外置（[revealed] / [onReveal]）、剧透键序号基址（[seqBase]）、
@@ -183,7 +185,7 @@ class _YmForumBodyState extends State<YmForumBody> {
   Widget _para(ForumParaBlock para, YmColors c) {
     final spans = <InlineSpan>[];
     for (final inline in para.inlines) {
-      spans.add(_span(inline, c));
+      spans.add(inline.isImage ? _imageSpan(inline) : _span(inline, c));
     }
     return Text.rich(
       TextSpan(
@@ -191,6 +193,27 @@ class _YmForumBodyState extends State<YmForumBody> {
         children: spans,
       ),
       textAlign: para.align,
+    );
+  }
+
+  /// 内联表情：`WidgetSpan`（原子单元，尺寸钉死 1.4em，不会撑高行距）。
+  ///
+  /// 这是本文件里**唯一**允许的 WidgetSpan：它不承载文字、不参与折行决策，
+  /// 给死宽高后也不会在解码完改变高度（所以不接 `onBlockLayoutChanged`，
+  /// 分页引擎不必为它重排）。普通链接仍然只用 TextSpan。
+  InlineSpan _imageSpan(ForumInline inline) {
+    final side = _base * 1.4;
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: _base * 0.06),
+        child: YmForumImage(
+          url: inline.imageUrl,
+          width: side,
+          height: side,
+          fit: BoxFit.contain,
+        ),
+      ),
     );
   }
 
