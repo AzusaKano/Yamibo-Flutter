@@ -9,6 +9,7 @@ import '../../design/pressable.dart';
 import '../../design/theme.dart';
 import '../../design/tokens.dart';
 import '../../design/widgets/async_view.dart';
+import '../../design/widgets/forum/forum_counts.dart';
 import '../../design/widgets/glyph.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/state_view.dart';
@@ -440,14 +441,11 @@ class _SearchRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (item.views.isNotEmpty || item.replies.isNotEmpty)
-                  Text(
-                    [
-                      if (item.views.isNotEmpty) '${item.views} 阅',
-                      if (item.replies.isNotEmpty) '${item.replies} 回',
-                    ].join(' · '),
-                    style: TextStyle(fontSize: YmFont.small12, color: c.text3),
-                  ),
+                // 与帖子列表行同一件（2026-12-05 合并：本来是同一外观的两份代码）。
+                YmForumCounts(
+                  views: item.views,
+                  replies: item.replies,
+                ),
               ],
             ),
           ],

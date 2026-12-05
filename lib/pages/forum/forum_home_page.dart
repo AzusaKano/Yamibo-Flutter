@@ -13,6 +13,7 @@ import '../../design/widgets/hscroll_fade.dart';
 import '../../design/widgets/forum/forum_board_row.dart';
 import '../../design/widgets/forum/forum_image.dart' show YmForumImage, forumAvatarUrl;
 import '../../design/widgets/forum/forum_thread_row.dart';
+import '../../design/widgets/glyph.dart';
 import '../../design/widgets/lists.dart';
 import '../../design/widgets/nav_icon.dart';
 import '../../design/widgets/state_view.dart';
@@ -118,13 +119,14 @@ class _ForumHomePageState extends State<ForumHomePage> {
                             fallbackText: acc.name.isEmpty ? '论' : acc.name.characters.first,
                             borderRadius: BorderRadius.circular(15),
                           )
-                        : Text(
-                            '我',
-                            style: TextStyle(
-                              fontSize: YmFont.sub13,
-                              fontWeight: FontWeight.w700,
-                              color: c.text2,
-                            ),
+                        // 未登录：资产包 T18-28 `person`（2026-12-05）。原来是 13px
+                        // 粗体「我」——同排搜索钮是 19 盒线性字形，一汉一字两种语言。
+                        // 取 22 盒而不是行内档 14~16：登录态这里是 30px 满圆头像，
+                        // 图标得太小会在切换登录态时明显「缩一圈」。
+                        : YmGlyph(
+                            kind: YmGlyphKind.person,
+                            size: 22,
+                            color: c.text2,
                           ),
                   ),
                 ],

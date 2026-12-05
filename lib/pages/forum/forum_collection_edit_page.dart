@@ -579,7 +579,9 @@ class _ForumCollectionEditPageState extends State<ForumCollectionEditPage> {
 
   Widget _dragHandle(YmColors c) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Icon(Icons.drag_handle, size: 20, color: c.text3),
+        // 资产包 T18-39 `drag`（两列三点，fill 件）。原先的 Material drag_handle
+        // 是横向宽握把；这枚竖长点阵，对竖向重排更对。20 盒与原先同尺寸。
+        child: YmGlyph(kind: YmGlyphKind.drag, size: 20, color: c.text3),
       );
 }
 

@@ -65,6 +65,32 @@ enum YmGlyphKind {
   /// 新建（资产包 T18-18 `add`，`.glyph-add`）：纯加号，两臂 4.9~19.1
   /// （24 viewBox，墨迹 14.2）。圆钮里取 19 盒，与返回钮同档。
   add,
+
+  /// 行尾右箭头（资产包 T18-03 `chevronRight`，`.glyph-chevron`）：与 [back] 同形
+  /// 镜像。(9,5)→(16,12)→(9,19)，墨迹 7×14。正文里原先用字符 `›` 的地方换它。
+  chevronRight,
+
+  /// 文件（资产包 T18-30 `file`，`.glyph-file`）：折角文档，右上折角 6×6 / 圆角 r2。
+  /// 论坛附件行用它；与 `fileTray` 系（[download] / `upload` 的托盘）不是一件。
+  file,
+
+  /// 浏览数·眼睛（资产包 T18-35 `eye`，`.glyph-eye`）：杏核眼 + 瞳 r2.2。
+  /// 墨迹 17×12 —— **宽大于高**，是本件固有特点；行内取 13~14 盒。
+  eye,
+
+  /// 回复数·回旋箭头（资产包 T18-38 `reply`，`.glyph-reply`）：右下竖 + r5.2 圆角
+  /// 拐进横线 + 左向箭头。开口折线，闭合就成了 `refresh`。
+  reply,
+
+  /// 拖拽握把（资产包 T18-39 `drag`，`.glyph-drag`）：两列三点（cx 7.5 / 16.5、
+  /// cy 6.8/12/17.2、点径 3.5）。**六点是 fill 件** —— 跟描边走点径会多两条线宽，
+  /// 糊成六块。批量编辑页的重排握把用它。
+  drag,
+
+  /// 人像（资产包 T18-28 `person`，`.glyph-person`）：头 r3.5 落在 (12,8.4) +
+  /// 肩一笔 r7.1 半圆（4.9,19.4 → 19.1,19.4）。**不用方肩** —— 方肩要三笔，
+  /// 肩角在小尺寸读成背包。账号位（未登录态的 42 圆钮）用它。
+  person,
 }
 
 class YmGlyph extends StatelessWidget {
@@ -372,6 +398,107 @@ class _YmGlyphPainter extends CustomPainter {
             ..lineTo(12, 19.1)
             ..moveTo(4.9, 12)
             ..lineTo(19.1, 12),
+          stroke,
+        );
+      case YmGlyphKind.chevronRight:
+        // T18-03：与 back 同形镜像，(9,5)→(16,12)→(9,19)（墨迹 7×14）。
+        canvas.drawPath(
+          Path()
+            ..moveTo(9, 5)
+            ..lineTo(16, 12)
+            ..lineTo(9, 19),
+          stroke,
+        );
+      case YmGlyphKind.file:
+        // T18-30：折角文档。外框 4.9~19.1 / 5~19.3（r2），右上折角 6×6 由一笔补出
+        // （13.1,5 → 13.1,11 → 19.1,11）。
+        canvas.drawPath(
+          Path()
+            ..moveTo(4.9, 7)
+            ..arcToPoint(
+              const Offset(6.9, 5),
+              radius: const Radius.circular(2),
+              clockwise: true,
+            )
+            ..lineTo(13.1, 5)
+            ..lineTo(19.1, 11)
+            ..lineTo(19.1, 17.3)
+            ..arcToPoint(
+              const Offset(17.1, 19.3),
+              radius: const Radius.circular(2),
+              clockwise: true,
+            )
+            ..lineTo(6.9, 19.3)
+            ..arcToPoint(
+              const Offset(4.9, 17.3),
+              radius: const Radius.circular(2),
+              clockwise: true,
+            )
+            ..close(),
+          stroke,
+        );
+        canvas.drawPath(
+          Path()
+            ..moveTo(13.1, 5)
+            ..lineTo(13.1, 11)
+            ..lineTo(19.1, 11),
+          stroke,
+        );
+      case YmGlyphKind.eye:
+        // T18-35：杏核眼。上弧 (4.5,12)→(12,7)→(19.5,12)、下弧镜像，瞳 r2.2
+        // （与眼框净空 0.8，再大就并成一个实心点）。墨迹 17×12。
+        canvas.drawPath(
+          Path()
+            ..moveTo(4.5, 12)
+            ..cubicTo(6.4, 8.9, 8.9, 7.0, 12, 7.0)
+            ..cubicTo(15.1, 7.0, 17.6, 8.9, 19.5, 12)
+            ..cubicTo(17.6, 15.1, 15.1, 17.0, 12, 17.0)
+            ..cubicTo(8.9, 17.0, 6.4, 15.1, 4.5, 12)
+            ..close(),
+          stroke,
+        );
+        canvas.drawCircle(const Offset(12, 12), 2.2, stroke);
+      case YmGlyphKind.reply:
+        // T18-38：右下竖 19.2→13.6 + r5.2 圆角拐进横线（落到 5.6,8.4）
+        // + 左向箭头 (9,5)-(5.6,8.4)-(9,11.8)。**开口折线** —— 闭合就成了 refresh。
+        canvas.drawPath(
+          Path()
+            ..moveTo(19.4, 19.2)
+            ..lineTo(19.4, 13.6)
+            ..arcToPoint(
+              const Offset(14.2, 8.4),
+              radius: const Radius.circular(5.2),
+              clockwise: false,
+            )
+            ..lineTo(5.6, 8.4),
+          stroke,
+        );
+        canvas.drawPath(
+          Path()
+            ..moveTo(9, 5)
+            ..lineTo(5.6, 8.4)
+            ..lineTo(9, 11.8),
+          stroke,
+        );
+      case YmGlyphKind.drag:
+        // T18-39：两列三点（cx 7.5 / 16.5、列距 9；cy 6.8/12/17.2；点径 3.5）。
+        // ⚠ 用 fill：跟描边走会多两条线宽，六点糊成六块。
+        for (final y in const [6.8, 12.0, 17.2]) {
+          canvas.drawCircle(Offset(7.5, y), 1.75, fill);
+          canvas.drawCircle(Offset(16.5, y), 1.75, fill);
+        }
+      case YmGlyphKind.person:
+        // T18-28：头 r3.5 落在 (12,8.4)，肩是一笔 r7.1 的半圆。方肩要三笔，
+        // 肩角在小尺寸读成背包，所以不用。
+        canvas.drawCircle(const Offset(12, 8.4), 3.5, stroke);
+        canvas.drawPath(
+          Path()
+            ..moveTo(4.9, 19.4)
+            ..arcToPoint(
+              const Offset(19.1, 19.4),
+              radius: const Radius.circular(7.1),
+              clockwise: true,
+            ),
           stroke,
         );
     }

@@ -4,6 +4,7 @@ import '../../../data/forum/forum_models.dart';
 import '../../pressable.dart';
 import '../../theme.dart';
 import '../../tokens.dart';
+import 'forum_counts.dart';
 import 'forum_mark.dart';
 
 /// 帖子行（草稿 `yf-thread`）：角标 + 标题（16/700 最多两行）+ 元信息行
@@ -111,11 +112,12 @@ class YmForumThreadRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                // 计数换图标（2026-12-05）：两个 12px 汉字换两枚 15 盒字形，同排省
+                // 5~6px，还给左边的作者 / 时间。与搜索结果行共用 [YmForumCounts]。
                 if (thread.replies > 0 || thread.views > 0)
-                  Text(
-                    // 顺序与搜索一致：先阅读量、后回复量。
-                    '${_fmt(thread.views)} 阅 · ${_fmt(thread.replies)} 回',
-                    style: TextStyle(fontSize: YmFont.small12, color: c.text3),
+                  YmForumCounts(
+                    views: thread.views > 0 ? _fmt(thread.views) : null,
+                    replies: thread.replies > 0 ? _fmt(thread.replies) : null,
                   ),
               ],
             ),

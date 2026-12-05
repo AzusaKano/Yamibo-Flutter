@@ -6,6 +6,7 @@ import '../../pressable.dart';
 import '../../theme.dart';
 import '../../theme/forum_color.dart';
 import '../../tokens.dart';
+import '../glyph.dart';
 import 'forum_image.dart' show YmForumImage;
 
 /// 次要件（引用 / 折叠标题 / 附件 / 图注）按与正文的比例跟随基准换算：
@@ -434,10 +435,12 @@ class _CollapseViewState extends State<_CollapseView> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_down
-                        : Icons.keyboard_arrow_right,
+                  // 折叠块展开钮：资产包 T18-03 `chevronRight` / T18-04 `chevronDown`，
+                  // 16 盒与原先 Material keyboard_arrow_* 同尺寸。
+                  YmGlyph(
+                    kind: _expanded
+                        ? YmGlyphKind.chevronDown
+                        : YmGlyphKind.chevronRight,
                     size: 16,
                     color: c.text3,
                   ),
@@ -505,7 +508,9 @@ class _Attachments extends StatelessWidget {
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.insert_drive_file_outlined, size: 18, color: c.text2),
+        // 资产包 T18-30 `file`（折角文档）。原先是 Material 的
+        // insert_drive_file_outlined —— 论坛范围不出 Material Icons。
+        YmGlyph(kind: YmGlyphKind.file, size: 18, color: c.text2),
         const SizedBox(width: 8),
         Expanded(
           child: Column(
