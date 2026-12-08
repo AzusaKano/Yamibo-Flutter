@@ -30,7 +30,11 @@ import io.flutter.plugin.common.MethodChannel
  * - `openUrl`：用系统浏览器打开链接（帖子页「在浏览器打开」）。
  * - `exportFile`：把一段文本写成文件放进系统的「下载/Yamibo」。Android 10+ 走
  *   MediaStore，**不需要任何权限**；9 及以下才要 WRITE_EXTERNAL_STORAGE。
+ *   可选 `subdir`，在 Yamibo 下再分一层（整机备份进 `backups`），两级都可选。
  * - `pickTextFile`：拉起系统文件选择器（SAF，零权限），读回文本内容。
+ * - `pickTextFileEx`：同一个选择器，但回 `{text, name, bytes, error}`。备份导入要
+ *   文件名与字节数（预览里要显示），取消 / 超限 / 读失败也要能分辨。两个入口共用
+ *   一次选择，同时只允许一个待回。
  * - `ym/system_ui` 的 `setSystemBarsHidden`：阅读器沉浸全屏（API 36 上 Flutter 的
  *   `SystemUiMode` 走废弃 flag，会被系统忽略，必须用 WindowInsetsController）。
  *
@@ -85,40 +89,19 @@ class MainActivity : FlutterActivity() {
                             result.success(openUrl(url))
                         }
                     }
-                    // 写文件到「下载/Yamibo」。返回 {ok, path, error}：
+                    // 写文件到「下载/Yamibo[/subdir]」。返回 {ok, path, error}：
                     // error = "permission" 表示 9 及以下没给存储权限，调用方给提示。
                     "exportFile" -> {
                         val name = call.argument<String>("name").orEmpty()
                         val content = call.argument<String>("content").orEmpty()
                         val mime = call.argument<String>("mime").orEmpty()
-                        result.success(exportToDownloads(name, content, mime))
+                        val subdir = call.argument<String>("subdir").orEmpty()
+                        result.success(exportToDownloads(name, content, mime, subdir))
                     }
                     // 系统文件选择器（零权限）。选中后把文本内容回传；取消返回 null。
-                    "pickTextFile" -> {
-                        if (pendingPick != null) {
-                            pendingPick?.success(null)
-                            pendingPick = null
-                        }
-                        pendingPick = result
-                        try {
-                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                                type = "*/*"
-                                putExtra(
-                                    Intent.EXTRA_MIME_TYPES,
-                                    arrayOf(
-                                        "application/json",
-                                        "text/plain",
-                                        "application/octet-stream",
-                                    ),
-                                )
-                            }
-                            startActivityForResult(intent, PICK_REQUEST)
-                        } catch (e: Throwable) {
-                            pendingPick = null
-                            result.error("launch", e.message, null)
-                        }
-                    }
+                    "pickTextFile" -> launchPick(result, asExtended = false)
+                    // 同一个选择器，回 {text, name, bytes, error}：导入预览要文件名与大小。
+                    "pickTextFileEx" -> launchPick(result, asExtended = true)
                     else -> result.notImplemented()
                 }
             }
@@ -194,6 +177,61 @@ class MainActivity : FlutterActivity() {
     /** 文件选择器的回调载体：一次只允许有一个待回。 */
     private var pendingPick: MethodChannel.Result? = null
 
+    /** `pickTextFileEx` 的待回载体，与 `pendingPick` 互斥。 */
+    private var pendingPickEx: MethodChannel.Result? = null
+
+    /**
+     * 拉起系统文件选择器。
+     *
+     * `asExtended = false` 走老口径：选中回文本、取消回 null、读失败回 error。
+     * `asExtended = true` 回 `{text, name, bytes, error}`，取消 / 超限 / 读失败都不抛，
+     * 由 Dart 侧按 error 出提示，三种失败分得清。
+     */
+    private fun launchPick(result: MethodChannel.Result, asExtended: Boolean) {
+        // 来新的就把前一个按「取消」回掉，不留悬挂的 Result（会一直等）。
+        pendingPick?.success(null)
+        pendingPick = null
+        pendingPickEx?.success(pickExResult("", "", 0, "cancel"))
+        pendingPickEx = null
+        if (asExtended) pendingPickEx = result else pendingPick = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf(
+                        "application/json",
+                        "text/plain",
+                        "application/octet-stream",
+                    ),
+                )
+            }
+            startActivityForResult(intent, PICK_REQUEST)
+        } catch (e: Throwable) {
+            pendingPick = null
+            pendingPickEx = null
+            if (asExtended) {
+                result.success(pickExResult("", "", 0, "launch"))
+            } else {
+                result.error("launch", e.message, null)
+            }
+        }
+    }
+
+    /** `pickTextFileEx` 的回包：四个字段固定，不省略 key。 */
+    private fun pickExResult(
+        text: String,
+        name: String,
+        bytes: Int,
+        error: String,
+    ): Map<String, Any?> = mapOf(
+        "text" to text,
+        "name" to name,
+        "bytes" to bytes,
+        "error" to error,
+    )
+
     /**
      * 文件选择器的结果。`FlutterActivity` 继承的是 Activity 而不是
      * ComponentActivity，用不了 `registerForActivityResult`，所以走
@@ -201,28 +239,45 @@ class MainActivity : FlutterActivity() {
      */
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != PICK_REQUEST || pendingPick == null) return
-        val pending = pendingPick
+        if (requestCode != PICK_REQUEST) return
+        val legacy = pendingPick
+        val extended = pendingPickEx
+        if (legacy == null && extended == null) return
         pendingPick = null
+        pendingPickEx = null
         val uri = if (resultCode == RESULT_OK) data?.data else null
         if (uri == null) {
-            pending?.success(null)
+            legacy?.success(null)
+            extended?.success(pickExResult("", "", 0, "cancel"))
             return
         }
         try {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes == null || bytes.size > MAX_IMPORT_BYTES) {
-                pending?.success(null)
-            } else {
-                pending?.success(String(bytes, Charsets.UTF_8))
+            when {
+                bytes == null -> {
+                    legacy?.success(null)
+                    extended?.success(pickExResult("", "", 0, "read"))
+                }
+                bytes.size > MAX_IMPORT_BYTES -> {
+                    legacy?.success(null)
+                    extended?.success(pickExResult("", "", bytes.size, "tooLarge"))
+                }
+                else -> {
+                    val text = String(bytes, Charsets.UTF_8)
+                    legacy?.success(text)
+                    extended?.success(
+                        pickExResult(text, queryDisplayName(uri) ?: "", bytes.size, ""),
+                    )
+                }
             }
         } catch (e: Throwable) {
-            pending?.error("read", e.message, null)
+            legacy?.error("read", e.message, null)
+            extended?.success(pickExResult("", "", 0, "read"))
         }
     }
 
     /**
-     * 写文件到公共「下载」目录下的 Yamibo 里。
+     * 写文件到公共「下载」目录下的 Yamibo（可选再分一层 [subdir]）。
      *
      * Android 10+ 走 MediaStore（分区存储下的正路），不申请任何权限；
      * 9 及以下直接写公共目录，需要 WRITE_EXTERNAL_STORAGE，没有就先申请并回
@@ -234,11 +289,17 @@ class MainActivity : FlutterActivity() {
         name: String,
         content: String,
         mime: String,
+        subdir: String,
     ): Map<String, Any?> {
         if (name.isEmpty()) return mapOf("ok" to false, "error" to "name")
         val type = mime.ifEmpty { "application/json" }
         val bytes = content.toByteArray(Charsets.UTF_8)
-        val relDir = Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_SUBDIR
+        val extra = sanitizeSubdir(subdir)
+        val relDir = if (extra.isEmpty()) {
+            Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_SUBDIR
+        } else {
+            Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_SUBDIR + "/" + extra
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = contentResolver
@@ -270,9 +331,15 @@ class MainActivity : FlutterActivity() {
                 }
                 @Suppress("DEPRECATION")
                 val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    DOWNLOAD_SUBDIR,
+                    File(
+                        Environment.getExternalStoragePublicDirectory(
+                            Environment.DIRECTORY_DOWNLOADS,
+                        ),
+                        DOWNLOAD_SUBDIR,
+                    ),
+                    extra,
                 )
+                // 两级都要建：`backups` 这一层可能还不存在，不 mkdirs 会写失败。
                 dir.mkdirs()
                 var target = File(dir, name)
                 var i = 1
@@ -290,6 +357,18 @@ class MainActivity : FlutterActivity() {
             mapOf("ok" to false, "error" to (e.message ?: "io"))
         }
     }
+
+    /**
+     * 只留安全的一段目录名：去掉首尾斜杠，丢掉空段与 `.` / `..`。
+     *
+     * 传进来的都是我们自己写死的名字（`backups`），这只是不许它把文件写到
+     * 「下载/Yamibo」之外。
+     */
+    private fun sanitizeSubdir(raw: String): String =
+        raw.split('/', '\\')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("/")
 
     private fun queryDisplayName(uri: Uri): String? {
         return try {

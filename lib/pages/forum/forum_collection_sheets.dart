@@ -222,7 +222,7 @@ Future<CollectionRenameRule?> showCollectionRenameSheet(
                   ),
                 ),
               ),
-            _SheetActions(
+            YmSheetActions(
               cancelText: '取消',
               confirmText: '应用',
               confirmEnabled: rule.isUsable,
@@ -374,53 +374,6 @@ class YmSheetInput extends StatelessWidget {
   }
 }
 
-/// 双按钮：等宽（各占一半），主次只靠颜色区分。
-class _SheetActions extends StatelessWidget {
-  const _SheetActions({
-    required this.cancelText,
-    required this.confirmText,
-    required this.onCancel,
-    required this.onConfirm,
-    this.confirmEnabled = true,
-  });
-
-  final String cancelText;
-  final String confirmText;
-  final VoidCallback onCancel;
-  final VoidCallback onConfirm;
-  final bool confirmEnabled;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
-      child: Row(
-        children: [
-          // 弹层背景是 sheet 档，不用 YmDialogButton：那套是给确认弹窗的
-          // card 底设计的（取消 fillPlain 在 sheet 上会比面板更亮，主次反过来）。
-          Expanded(
-            child: YmButton(
-              label: cancelText,
-              kind: YmButtonKind.tint,
-              expanded: true,
-              onTap: onCancel,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: YmButton(
-              label: confirmText,
-              kind: YmButtonKind.primary,
-              expanded: true,
-              onTap: confirmEnabled ? onConfirm : null,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /* --------------------------- 命名（新建 / 改名） --------------------------- */
 
 /// 一个输入框 + 两按钮的命名弹层。返回去掉首尾空白的名字，取消返回 null。
@@ -448,7 +401,7 @@ Future<String?> showCollectionNameSheet(
             minLines: maxLines > 1 ? 2 : null,
             onChanged: (_) => setState(() {}),
           ),
-          _SheetActions(
+          YmSheetActions(
             cancelText: '取消',
             confirmText: confirmText,
             onCancel: () => Navigator.of(ctx).pop(),
@@ -824,7 +777,7 @@ Future<List<CollectionUpdateCandidate>?> showCollectionUpdateSheet(
                   ),
                 ),
               ),
-              _SheetActions(
+              YmSheetActions(
                 cancelText: '取消',
                 confirmText: '加入 ${picked.length} 条',
                 confirmEnabled: picked.isNotEmpty,
@@ -1050,7 +1003,7 @@ Future<void> showCollectionImportSheet(BuildContext context) async {
               onChanged: (_) => setState(() {}),
             ),
           ),
-          _SheetActions(
+          YmSheetActions(
             cancelText: '取消',
             confirmText: '导入',
             confirmEnabled: controller.text.trim().isNotEmpty,
@@ -1123,7 +1076,7 @@ Future<void> showCollectionImportFromPostSheet(BuildContext context) async {
               ),
             ),
           ),
-          _SheetActions(
+          YmSheetActions(
             cancelText: '取消',
             confirmText: '导入',
             confirmEnabled: controller.text.trim().isNotEmpty,

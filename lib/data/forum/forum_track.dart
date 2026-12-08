@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../native_bridge.dart';
+import '../restore_counts.dart';
 
 /// 论坛追帖 / 阅读历史的一条本地记录（一条帖子一条）。
 ///
@@ -482,4 +483,204 @@ class ForumTrackStore extends ChangeNotifier {
       _records.remove(untracked[i].tid);
     }
   }
+
+  /* ------------------------------- 备份与恢复 ------------------------------- */
+
+  /// 备份分区：追帖与论坛历史同在一张表，`tracked` 只区分身份。
+  Map<String, Object?> backupSection() => <String, Object?>{
+    'forumRecords': <Object?>[for (final r in _records.values) r.toJson()],
+  };
+
+  /// 预演一次合并：只读内存，不写任何状态。
+  ///
+  /// 口径：`tracked` 取或；进度与 `lastReadAt` 按大者整条取（相等保留本机）；
+  /// 元信息本机为空才补；`savedAt` 取本机、本机为 0 时取文件值。合并后按
+  /// [maxUntracked] 截断未追帖，追帖不参与。
+  ///
+  /// 计数按**文件记录的 `tracked`** 分流，所以「文件 N」与各项之和恒等。
+  YmTrackRestorePlan planRestoreFromBackup(List<ForumTrackRecord> records) {
+    final next = <String, ForumTrackRecord>{..._records};
+    var trackedAdded = 0;
+    var trackedUpdated = 0;
+    var trackedKept = 0;
+    var historyAdded = 0;
+    var historyUpdated = 0;
+    var historyKept = 0;
+
+    // 文件内同一 tid 取进度较新的一条。
+    final incoming = <String, ForumTrackRecord>{};
+    for (final record in records) {
+      if (record.tid.isEmpty) continue;
+      final prev = incoming[record.tid];
+      if (prev == null || record.lastReadAt > prev.lastReadAt) {
+        incoming[record.tid] = record;
+      }
+    }
+
+    for (final fromFile in incoming.values) {
+      final local = next[fromFile.tid];
+      if (local == null) {
+        next[fromFile.tid] = fromFile;
+        if (fromFile.tracked) {
+          trackedAdded++;
+        } else {
+          historyAdded++;
+        }
+        continue;
+      }
+      final newer = fromFile.lastReadAt > local.lastReadAt;
+      // 两条守卫与 `recordRead` / `recordReaderProgress` 同口径：
+      // `totalPages` 为 0 时保留本机值；目录四项（pid / 序号 / 标题 / 百分比）
+      // 整体按 `readerTocPid` 判断，pid 为空才保留本机值。
+      final takeFilePages = newer && fromFile.totalPages > 0;
+      // 百分比与目录同进同退：阅读器按它恢复滚动位置，合集按它判「读到 / 未读」
+      // （`forum_reader_page` / `forum_collection`）。
+      final takeFileToc = newer && fromFile.readerTocPid.isNotEmpty;
+      final merged = ForumTrackRecord(
+        tid: local.tid,
+        // 元信息只补空。
+        title: local.title.isNotEmpty ? local.title : fromFile.title,
+        boardName: local.boardName.isNotEmpty
+            ? local.boardName
+            : fromFile.boardName,
+        author: local.author.isNotEmpty ? local.author : fromFile.author,
+        replies: local.replies > 0 ? local.replies : fromFile.replies,
+        // 进度与 lastReadAt 按大者整条取；相等保留本机。
+        lastPid: newer ? fromFile.lastPid : local.lastPid,
+        lastFloor: newer ? fromFile.lastFloor : local.lastFloor,
+        lastPage: newer ? fromFile.lastPage : local.lastPage,
+        totalPages: takeFilePages ? fromFile.totalPages : local.totalPages,
+        lastReadAt: newer ? fromFile.lastReadAt : local.lastReadAt,
+        tracked: local.tracked || fromFile.tracked,
+        savedAt: local.savedAt != 0 ? local.savedAt : fromFile.savedAt,
+        readerTocPid: takeFileToc ? fromFile.readerTocPid : local.readerTocPid,
+        readerTocIndex: takeFileToc
+            ? fromFile.readerTocIndex
+            : local.readerTocIndex,
+        readerTocTitle: takeFileToc
+            ? fromFile.readerTocTitle
+            : local.readerTocTitle,
+        readerPercent: takeFileToc
+            ? fromFile.readerPercent
+            : local.readerPercent,
+      );
+      next[local.tid] = merged;
+      final changed = !_sameRecord(merged, local);
+      if (fromFile.tracked) {
+        if (changed) {
+          trackedUpdated++;
+        } else {
+          trackedKept++;
+        }
+      } else {
+        if (changed) {
+          historyUpdated++;
+        } else {
+          historyKept++;
+        }
+      }
+    }
+
+    final untracked = next.values.where((e) => !e.tracked).toList();
+    final before = untracked.length;
+    if (before > maxUntracked) {
+      untracked.sort((a, b) {
+        final byTime = a.lastReadAt.compareTo(b.lastReadAt);
+        return byTime != 0 ? byTime : a.tid.compareTo(b.tid);
+      });
+      final excess = before - maxUntracked;
+      for (var i = 0; i < excess; i++) {
+        next.remove(untracked[i].tid);
+      }
+    }
+    final after = next.values.where((e) => !e.tracked).length;
+
+    return YmTrackRestorePlan(
+      records: next,
+      result: YmTrackRestoreResult(
+        tracked: YmRestoreCounts(
+          added: trackedAdded,
+          updated: trackedUpdated,
+          kept: trackedKept,
+        ),
+        history: YmRestoreCounts(
+          added: historyAdded,
+          updated: historyUpdated,
+          kept: historyKept,
+        ),
+        untrackedBefore: before,
+        untrackedAfter: after,
+      ),
+    );
+  }
+
+  /// 把预演结果落进内存与磁盘：一次通知、一次写盘（跳过防抖）。
+  ///
+  /// 截断已经在计划里做完，这里原样写入，不再二次淘汰。
+  Future<YmTrackRestoreResult> applyRestorePlan(
+    YmTrackRestorePlan plan,
+  ) async {
+    _records
+      ..clear()
+      ..addAll(plan.records);
+    _notifyNow();
+    await _save();
+    return plan.result;
+  }
+
+  /// 一步到位（预演 + 执行）：不经预览的路径用它。
+  Future<YmTrackRestoreResult> restoreFromBackup(
+    List<ForumTrackRecord> records,
+  ) => applyRestorePlan(planRestoreFromBackup(records));
+
+  /// 整条相等：用来判「这条到底有没有被改到」。
+  static bool _sameRecord(ForumTrackRecord a, ForumTrackRecord b) =>
+      a.tid == b.tid &&
+      a.title == b.title &&
+      a.boardName == b.boardName &&
+      a.author == b.author &&
+      a.replies == b.replies &&
+      a.lastPid == b.lastPid &&
+      a.lastFloor == b.lastFloor &&
+      a.lastPage == b.lastPage &&
+      a.totalPages == b.totalPages &&
+      a.lastReadAt == b.lastReadAt &&
+      a.tracked == b.tracked &&
+      a.savedAt == b.savedAt &&
+      a.readerTocPid == b.readerTocPid &&
+      a.readerTocIndex == b.readerTocIndex &&
+      a.readerTocTitle == b.readerTocTitle &&
+      a.readerPercent == b.readerPercent;
+}
+
+/// 一次论坛记录恢复的计数。
+///
+/// 追帖与历史按**文件记录的 `tracked`** 分流计数；
+/// [untrackedBefore] / [untrackedAfter] 用来告诉用户截掉了多少条。
+class YmTrackRestoreResult {
+  const YmTrackRestoreResult({
+    required this.tracked,
+    required this.history,
+    required this.untrackedBefore,
+    required this.untrackedAfter,
+  });
+
+  final YmRestoreCounts tracked;
+  final YmRestoreCounts history;
+
+  /// 合并后、截断前的未追帖条数。
+  final int untrackedBefore;
+
+  /// 截断后保留的未追帖条数。
+  final int untrackedAfter;
+
+  int get truncated => untrackedBefore - untrackedAfter;
+}
+
+/// 一次论坛记录恢复的预演结果：合并后的整表与计数。
+class YmTrackRestorePlan {
+  const YmTrackRestorePlan({required this.records, required this.result});
+
+  final Map<String, ForumTrackRecord> records;
+  final YmTrackRestoreResult result;
 }

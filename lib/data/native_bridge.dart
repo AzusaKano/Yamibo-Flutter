@@ -75,10 +75,14 @@ class YmNative {
   /// Android 10+ 走 MediaStore，不需要任何权限；9 及以下要存储权限，没给时
   /// 返回 `error = 'permission'`（权限框已弹出，用户点第二次即可）。
   /// 重名不覆盖，系统会顺延成 `xxx (1).json`。
+  ///
+  /// [subdir] 在 Yamibo 下再分一层（整机备份走 `backups`），空串就是老行为。
+  /// 两级目录在 9 及以下都会先建出来，不建会写失败。
   static Future<({bool ok, String path, String error})> exportFile({
     required String name,
     required String content,
     String mime = 'application/json',
+    String subdir = '',
   }) async {
     if (name.isEmpty || content.isEmpty) {
       return (ok: false, path: '', error: 'empty');
@@ -88,6 +92,7 @@ class YmNative {
         'name': name,
         'content': content,
         'mime': mime,
+        'subdir': subdir,
       });
       return (
         ok: raw?['ok'] == true,
@@ -105,6 +110,31 @@ class YmNative {
       return await _channel.invokeMethod<String>('pickTextFile');
     } catch (_) {
       return null;
+    }
+  }
+
+  /// 同上，但把文件名与字节数一起带回来，失败也分得清是哪一种。
+  ///
+  /// `error` 取值：`''` 成功、`cancel` 用户取消、`tooLarge` 超过 4 MB、
+  /// `read` 读不出来、`launch` 选择器起不来、`missing` 通道不存在（测试 / 桌面端）。
+  /// 任何情况都不抛：调用方只按 `error` 出人话。
+  static Future<({String text, String name, int bytes, String error})>
+  pickTextFileEx() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, Object?>(
+        'pickTextFileEx',
+      );
+      if (raw == null) {
+        return (text: '', name: '', bytes: 0, error: 'missing');
+      }
+      return (
+        text: (raw['text'] as String?) ?? '',
+        name: (raw['name'] as String?) ?? '',
+        bytes: (raw['bytes'] as num?)?.toInt() ?? 0,
+        error: (raw['error'] as String?) ?? '',
+      );
+    } catch (_) {
+      return (text: '', name: '', bytes: 0, error: 'missing');
     }
   }
 

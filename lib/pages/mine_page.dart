@@ -17,6 +17,7 @@ import 'fav_page.dart';
 import 'history_page.dart';
 import 'login_page.dart';
 import 'offline_page.dart';
+import 'backup_page.dart';
 import 'routes.dart';
 import '../design/pressable.dart';
 
@@ -165,6 +166,11 @@ class _MinePageState extends State<MinePage> {
                             ? null
                             : '${offline.length} 本 · ${ymBytes(offline.fold<int>(0, (sum, w) => sum + w.bytes))}',
                         onTap: () => ymPush(context, const OfflinePage()),
+                      ),
+                      // 整机备份
+                      YmActionRow(
+                        title: '备份与恢复',
+                        onTap: () => ymPush(context, const BackupPage()),
                       ),
                       YmActionRow(
                         title: '清除阅读记录',

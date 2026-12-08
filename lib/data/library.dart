@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'native_bridge.dart';
+import 'restore_counts.dart';
 
 class YmHistoryEntry {
   YmHistoryEntry({
@@ -375,6 +376,181 @@ class YmLibrary extends ChangeNotifier {
     notifyListeners();
     scheduleSave();
   }
+
+  /* ------------------------------- 备份与恢复 ------------------------------- */
+
+  /// 备份分区：书架与阅读历史。
+  ///
+  /// 历史条目不写 `seq`：它只服务本机排序，导入后按 `lastReadAt` 重编
+  /// （见 [planRestoreFromBackup]）。
+  Map<String, Object?> backupSection() => <String, Object?>{
+    'shelf': <Object?>[for (final e in _shelf.values) e.toJson()],
+    'readingHistory': <Object?>[
+      for (final e in _history.values) <String, Object?>{...e.toJson()}
+        ..remove('seq'),
+    ],
+  };
+
+  /// 预演一次合并：只读内存，不写任何状态。
+  ///
+  /// 备份预览与真正的导入共用这一份结果：预览里的数字就是执行后会发生的写入，
+  /// 不允许预览算一遍、导入再算一遍。
+  ///
+  /// 口径：书架按 id 取并集、本机条目不动只补空封面；阅读历史 `lastReadAt` 大者
+  /// 整条胜（相等算保留），新条目按 `lastReadAt` 升序重新编号。
+  YmLibraryRestorePlan planRestoreFromBackup({
+    required List<YmShelfEntry> shelf,
+    required List<YmHistoryEntry> history,
+  }) {
+    final nextShelf = <String, YmShelfEntry>{..._shelf};
+    final nextHistory = <String, YmHistoryEntry>{..._history};
+    var seq = _historySeq;
+
+    // 书架：文件内同一 id 取后者（没有时间戳可判）。
+    final incomingShelf = <String, YmShelfEntry>{};
+    for (final entry in shelf) {
+      if (entry.id.isEmpty) continue;
+      incomingShelf[entry.id] = entry;
+    }
+    var shelfAdded = 0;
+    var shelfKept = 0;
+    for (final entry in incomingShelf.values) {
+      final local = nextShelf[entry.id];
+      if (local == null) {
+        nextShelf[entry.id] = entry;
+        shelfAdded++;
+        continue;
+      }
+      shelfKept++;
+      // 本机条目一律不动，只在本机封面为空时补上文件里的封面。
+      if (local.cover.isEmpty && entry.cover.isNotEmpty) {
+        nextShelf[entry.id] = local.copyWith(cover: entry.cover);
+      }
+    }
+
+    // 阅读历史：文件内同一 id 取 `lastReadAt` 大者。
+    final incomingHistory = <String, YmHistoryEntry>{};
+    for (final entry in history) {
+      if (entry.id.isEmpty) continue;
+      final prev = incomingHistory[entry.id];
+      if (prev == null || entry.lastReadAt.isAfter(prev.lastReadAt)) {
+        incomingHistory[entry.id] = entry;
+      }
+    }
+    var historyAdded = 0;
+    var historyUpdated = 0;
+    var historyKept = 0;
+    final fresh = <YmHistoryEntry>[];
+    for (final entry in incomingHistory.values) {
+      final local = nextHistory[entry.id];
+      if (local == null) {
+        fresh.add(entry);
+        historyAdded++;
+        continue;
+      }
+      if (entry.lastReadAt.isAfter(local.lastReadAt)) {
+        // 较新者整条胜，`seq` 沿用本机值。
+        nextHistory[entry.id] = _withSeq(entry, local.seq);
+        historyUpdated++;
+      } else {
+        historyKept++;
+      }
+    }
+    // 新条目按 `lastReadAt` 升序依次取号：同毫秒时「后读的在前」仍然确定。
+    final order = <int>[for (var i = 0; i < fresh.length; i++) i];
+    order.sort((a, b) {
+      final byTime = fresh[a].lastReadAt.compareTo(fresh[b].lastReadAt);
+      return byTime != 0 ? byTime : a.compareTo(b);
+    });
+    for (final i in order) {
+      seq++;
+      nextHistory[fresh[i].id] = _withSeq(fresh[i], seq);
+    }
+
+    return YmLibraryRestorePlan(
+      shelf: nextShelf,
+      history: nextHistory,
+      historySeq: seq,
+      result: YmLibraryRestoreResult(
+        shelf: YmRestoreCounts(added: shelfAdded, kept: shelfKept),
+        history: YmRestoreCounts(
+          added: historyAdded,
+          updated: historyUpdated,
+          kept: historyKept,
+        ),
+      ),
+    );
+  }
+
+  /// 把预演结果落进内存与磁盘：一次通知、一次写盘（跳过防抖）。
+  ///
+  /// 写盘失败按既有降级（内存态已生效，下次变更会再写），不向调用方报错。
+  Future<YmLibraryRestoreResult> applyRestorePlan(
+    YmLibraryRestorePlan plan,
+  ) async {
+    _shelf
+      ..clear()
+      ..addAll(plan.shelf);
+    _history
+      ..clear()
+      ..addAll(plan.history);
+    _historySeq = plan.historySeq;
+    notifyListeners();
+    await _save();
+    return plan.result;
+  }
+
+  /// 一步到位（预演 + 执行）：不经预览的路径用它。
+  Future<YmLibraryRestoreResult> restoreFromBackup({
+    required List<YmShelfEntry> shelf,
+    required List<YmHistoryEntry> history,
+  }) => applyRestorePlan(
+    planRestoreFromBackup(shelf: shelf, history: history),
+  );
+
+  static YmHistoryEntry _withSeq(YmHistoryEntry e, int seq) => YmHistoryEntry(
+    id: e.id,
+    title: e.title,
+    author: e.author,
+    cat: e.cat,
+    kind: e.kind,
+    cover: e.cover,
+    chapterId: e.chapterId,
+    chapterTitle: e.chapterTitle,
+    percent: e.percent,
+    lastReadAt: e.lastReadAt,
+    page: e.page,
+    pages: e.pages,
+    seq: seq,
+  );
+}
+
+/// 一次书架 / 历史恢复的计数。
+class YmLibraryRestoreResult {
+  const YmLibraryRestoreResult({required this.shelf, required this.history});
+
+  final YmRestoreCounts shelf;
+  final YmRestoreCounts history;
+}
+
+/// 一次恢复的预演结果：合并后的整表与计数。
+///
+/// 计划一旦建好就不再变，执行时原样写回内存与磁盘，所以预览数字与执行结果一致。
+class YmLibraryRestorePlan {
+  const YmLibraryRestorePlan({
+    required this.shelf,
+    required this.history,
+    required this.historySeq,
+    required this.result,
+  });
+
+  final Map<String, YmShelfEntry> shelf;
+  final Map<String, YmHistoryEntry> history;
+
+  /// 恢复后的序号游标，执行时回写 `_historySeq`。
+  final int historySeq;
+
+  final YmLibraryRestoreResult result;
 }
 
 // 文字阅读偏好（字号 / 行距 / 简繁 / 翻页模式）已迁到 `reader_prefs.dart`

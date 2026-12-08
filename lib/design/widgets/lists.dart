@@ -10,6 +10,43 @@ import 'selection.dart';
 import 'top_bar.dart';
 import '../text_scale.dart';
 
+/// 卡片列表上方的小节标题（资产包 T23-01 `SlateSettingsGroupTitle`，
+/// 母本 `composites/settings.dart:46`）。
+///
+/// 12 / w700 / text-2，外距 14·14·14·8、内距 0·2。上边距 14 是「上一块卡片 →
+/// 本节标题」，下边距 8 是「标题 → 本节卡片」，所以两件直接上下叠用即可，
+/// 中间不要再塞 SizedBox。
+class YmGroupTitle extends StatelessWidget {
+  const YmGroupTitle(
+    this.title, {
+    super.key,
+    this.margin = const EdgeInsets.fromLTRB(14, 14, 14, 8),
+  });
+
+  final String title;
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    return Padding(
+      padding: margin,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Text(
+          title,
+          style: TextStyle(
+            fontSize: YmFont.small12,
+            fontWeight: FontWeight.w700,
+            height: 1.5,
+            color: c.text2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 卡片列表容器，对齐 uni 的 `.list`：左右 14px、`--card` 底、24px 圆角，
 /// 行间用 `--border-weak` 分隔（最后一行没有分隔线）。
 ///

@@ -258,11 +258,15 @@ class YmActionRow extends StatelessWidget {
     required this.title,
     this.value,
     this.onTap,
+    this.showChevron = true,
   });
 
   final String title;
   final String? value;
   final VoidCallback? onTap;
+
+  /// 右侧的 `›`。就地动作不带箭头：箭头表示还有下一层。
+  final bool showChevron;
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +306,8 @@ class YmActionRow extends StatelessWidget {
                 ],
               ),
             ),
-            Text('›', style: TextStyle(fontSize: YmFont.micro11, color: c.text3)),
+            if (showChevron)
+              Text('›', style: TextStyle(fontSize: YmFont.micro11, color: c.text3)),
           ],
         ),
       ),

@@ -248,6 +248,56 @@ class YmSheetHeader extends StatelessWidget {
   }
 }
 
+/// 弹层底部的双按钮（T06-06 对钮）：等宽（各占一半），主次只靠颜色区分。
+///
+/// 备份导入预览、合集导入、规则编辑共用同一副对钮。
+class YmSheetActions extends StatelessWidget {
+  const YmSheetActions({
+    super.key,
+    required this.cancelText,
+    required this.confirmText,
+    required this.onCancel,
+    required this.onConfirm,
+    this.confirmEnabled = true,
+  });
+
+  final String cancelText;
+  final String confirmText;
+  final VoidCallback onCancel;
+  final VoidCallback onConfirm;
+  final bool confirmEnabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+      child: Row(
+        children: [
+          // 弹层背景是 sheet 档，不用 YmDialogButton：那套是给确认弹窗的
+          // card 底设计的（取消 fillPlain 在 sheet 上会比面板更亮，主次反过来）。
+          Expanded(
+            child: YmButton(
+              label: cancelText,
+              kind: YmButtonKind.tint,
+              expanded: true,
+              onTap: onCancel,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: YmButton(
+              label: confirmText,
+              kind: YmButtonKind.primary,
+              expanded: true,
+              onTap: confirmEnabled ? onConfirm : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 42×42 圆形关闭钮：与返回钮同尺寸同语言（card 底、border 描边、pop 投影）。
 /// 字形是 painter 画的「×」（YmCloseGlyph），不再是 Arial 30px 文本字符。
 class YmCloseButton extends StatelessWidget {

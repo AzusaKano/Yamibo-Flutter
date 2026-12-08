@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../cache/ym_cache_store.dart';
 import '../native_bridge.dart';
+import '../restore_counts.dart';
 import 'forum_track.dart';
 
 /// 合集（Collection）：用户自己编的一串帖子。
@@ -1298,6 +1299,207 @@ class ForumCollectionStore extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /* ------------------------------- 备份与恢复 ------------------------------- */
+
+  /// 备份分区：用 `toLocalJson()`，**带**本地 id。
+  ///
+  /// 这些 id 在备份文件里只作内部引用键（组、规则目标组、折叠组都要指向它们），
+  /// 导入时一律重编。与单合集分享物（`yamibo.collection/3`）是两种文件。
+  Map<String, Object?> backupSection() => <String, Object?>{
+    'collections': <Object?>[
+      for (final c in _collections) c.toLocalJson(),
+    ],
+  };
+
+  /// 结构指纹：剥掉副本后缀的名字 + 每组「组名:条目 tid 序列」。
+  ///
+  /// 判重只比名字与结构，`intro` / `credit` 不参与；跳过时把本机空字段补齐。
+  static String fingerprintOf(Collection collection) {
+    final groups = <String>[
+      for (final g in collection.groups)
+        '${g.name.trim()}:${g.entries.map((e) => e.tid).join(',')}',
+    ];
+    return '${stripCopySuffix(collection.name)}\u0000${groups.join('\u0001')}';
+  }
+
+  /// 预演一次合并：只读内存，不写任何状态。
+  ///
+  /// 结构相同 → 跳过（顺手补空的 `intro` / `credit`）；不同 → 新建副本，
+  /// 重编合集 id 与组 id，并同步重映射 `updateRules[].targetGroupId` 与
+  /// `collapsedGroupIds`。同名走 [copyNameFor] 的口径，永不覆盖本机合集。
+  YmCollectionRestorePlan planRestoreFromBackup(
+    List<Collection> collections,
+  ) {
+    final byFingerprint = <String, Collection>{};
+    for (final c in _collections) {
+      byFingerprint.putIfAbsent(fingerprintOf(c), () => c);
+    }
+    // 名字池包含本次计划内已建的副本。
+    final usedNames = <String>{for (final c in _collections) c.name};
+    final additions = <Collection>[];
+    final patched = <Collection>[];
+    var added = 0;
+    var skipped = 0;
+
+    final micros = DateTime.now().microsecondsSinceEpoch;
+    var idSeq = 0;
+    String newId(String prefix) => '$prefix$micros${(idSeq++).toRadixString(16)}';
+
+    for (final source in collections) {
+      final key = fingerprintOf(source);
+      final hit = byFingerprint[key];
+      if (hit != null) {
+        skipped++;
+        final needIntro = hit.intro.isEmpty && source.intro.isNotEmpty;
+        final needCredit = hit.credit.isEmpty && source.credit.isNotEmpty;
+        if (needIntro || needCredit) {
+          final base = patched.firstWhere(
+            (c) => c.id == hit.id,
+            orElse: () => hit,
+          );
+          patched.removeWhere((c) => c.id == hit.id);
+          patched.add(
+            base.copyWith(
+              intro: needIntro ? source.intro : null,
+              credit: needCredit ? source.credit : null,
+            ),
+          );
+        }
+        continue;
+      }
+      final copy = _copyOf(source, newId, usedNames);
+      usedNames.add(copy.name);
+      additions.add(copy);
+      // 同一文件里再来一份同结构的，不再建第二份。
+      byFingerprint[key] = copy;
+      added++;
+    }
+
+    return YmCollectionRestorePlan(
+      additions: additions,
+      patched: patched,
+      counts: YmCollectionRestoreCounts(added: added, skipped: skipped),
+    );
+  }
+
+  /// 把预演结果落进内存与磁盘：一次通知、一次写盘（跳过防抖）。
+  ///
+  /// 补 `intro` / `credit` 不改 `updatedAt`。
+  Future<YmCollectionRestoreCounts> applyRestorePlan(
+    YmCollectionRestorePlan plan,
+  ) async {
+    var changed = false;
+    for (final patched in plan.patched) {
+      final index = _collections.indexWhere((c) => c.id == patched.id);
+      if (index < 0) continue;
+      _collections[index] = patched;
+      changed = true;
+    }
+    if (plan.additions.isNotEmpty) {
+      _collections.addAll(plan.additions);
+      changed = true;
+    }
+    if (!changed) return plan.counts;
+    _sort();
+    notifyListeners();
+    await _save();
+    return plan.counts;
+  }
+
+  /// 一步到位（预演 + 执行）：不经预览的路径用它。
+  Future<YmCollectionRestoreCounts> restoreFromBackup(
+    List<Collection> collections,
+  ) => applyRestorePlan(planRestoreFromBackup(collections));
+
+  /// 建一份副本：合集 id 与组 id 全部重编，两处引用跟着重映射。
+  ///
+  /// `createdAt` / `updatedAt` 照文件保留，不改成当前时间。
+  Collection _copyOf(
+    Collection source,
+    String Function(String) newId,
+    Set<String> usedNames,
+  ) {
+    final idMap = <String, String>{};
+    final groups = <CollectionGroup>[];
+    for (final g in source.groups) {
+      final id = newId('g');
+      if (g.id.isNotEmpty) idMap[g.id] = id;
+      groups.add(
+        CollectionGroup(
+          id: id,
+          name: g.name,
+          entries: List<CollectionEntry>.from(g.entries),
+        ),
+      );
+    }
+    final base = stripCopySuffix(source.name);
+    final name = usedNames.any((n) => stripCopySuffix(n) == base)
+        ? _copyNameIn(usedNames, base)
+        : source.name;
+    return Collection(
+      id: newId('c'),
+      name: name,
+      intro: source.intro,
+      coverTid: source.coverTid,
+      groups: groups,
+      origin: CollectionOrigin.imported,
+      credit: source.credit,
+      createdAt: source.createdAt,
+      updatedAt: source.updatedAt,
+      // 折叠组与规则目标组跟着新 id 重映射。
+      collapsedGroupIds: <String>{
+        for (final id in source.collapsedGroupIds)
+          if (idMap[id] != null) idMap[id]!,
+      },
+      updateRules: <UpdateRule>[
+        for (final r in source.updateRules)
+          UpdateRule(
+            keyword: r.keyword,
+            exclude: r.exclude,
+            authorName: r.authorName,
+            chaptersOnly: r.chaptersOnly,
+            targetGroupId: r.targetGroupId == null
+                ? null
+                : idMap[r.targetGroupId],
+          ),
+      ],
+      // 检查时间与更新源随备份保留。
+      lastCheckedAt: source.lastCheckedAt,
+      kind: source.kind,
+      newEntryAtFront: source.newEntryAtFront,
+      updateSourceTid: source.updateSourceTid,
+      sourceFingerprint: source.sourceFingerprint,
+    );
+  }
+
+  /// [copyNameFor] 的「还没入库」版本：在给定的名字池里顺延。
+  static String _copyNameIn(Set<String> used, String rawBase) {
+    final base = stripCopySuffix(rawBase);
+    if (!used.contains('$base（导入）')) return '$base（导入）';
+    for (var i = 2; i < 1000; i++) {
+      final candidate = '$base（导入 $i）';
+      if (!used.contains(candidate)) return candidate;
+    }
+    return '$base（导入 ${DateTime.now().millisecondsSinceEpoch}）';
+  }
+}
+
+/// 一次合集恢复的预演结果：要新建的副本、要补字段的本机合集与计数。
+class YmCollectionRestorePlan {
+  const YmCollectionRestorePlan({
+    required this.additions,
+    required this.patched,
+    required this.counts,
+  });
+
+  /// 新建的副本（id / 组 id 已重编，引用已重映射）。
+  final List<Collection> additions;
+
+  /// 结构相同、只补了空 `intro` / `credit` 的本机合集（id 不变）。
+  final List<Collection> patched;
+
+  final YmCollectionRestoreCounts counts;
 }
 
 /* ------------------------------ 展示口径 ------------------------------ */

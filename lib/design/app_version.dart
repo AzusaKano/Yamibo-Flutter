@@ -31,6 +31,11 @@ class YmAppVersion {
   /// 首次读取的 Future，用来保证"只读一次、不每帧读平台通道"。
   static Future<void>? _loading;
 
+  /// 原始 `versionName` / `versionCode`（未格式化的空串表示还没读到）。
+  /// 备份文件要分字段写版本，不能写 `v0.1.60 (2085)` 这种显示串。
+  static String rawVersion = '';
+  static String rawBuild = '';
+
   /// 幂等：只在第一次真读，之后直接复用缓存结果。
   /// 永不抛异常（失败就留空串）。
   static Future<void> ensureLoaded() => _loading ??= _load();
@@ -38,6 +43,8 @@ class YmAppVersion {
   static Future<void> _load() async {
     try {
       final info = await PackageInfo.fromPlatform();
+      rawVersion = info.version;
+      rawBuild = info.buildNumber;
       label.value = _format(info.version, info.buildNumber);
     } catch (_) {
       // 拿不到就空着：宁可这行不显示，也不显示一个编出来的版本。
@@ -54,5 +61,7 @@ class YmAppVersion {
   static void debugReset() {
     _loading = null;
     label.value = '';
+    rawVersion = '';
+    rawBuild = '';
   }
 }
