@@ -87,7 +87,7 @@ String forumPageFingerprint(ForumThreadPage data) {
   return _fnv1a64(buf.toString());
 }
 
-/// 块级内容拍平成一行文本（引用 / 图 / 分割线 / 折叠 / 附件都进指纹）。
+/// 块级内容拍平成一行文本（引用 / 图 / 分割线 / 折叠 / 回复可见 / 代码 / 附件都进指纹）。
 String _blockText(ForumBlock block) {
   switch (block) {
     case ForumParaBlock(:final inlines):
@@ -100,6 +100,10 @@ String _blockText(ForumBlock block) {
       return 'hr';
     case ForumCollapseBlock(:final title, :final blocks):
       return 'fold:$title{${blocks.map(_blockText).join('¦')}}';
+    case ForumLockedBlock(:final text, :final actionUrl):
+      return 'lock:$text|$actionUrl';
+    case ForumCodeBlock(:final lines):
+      return 'code:${lines.join('⏎')}';
     case ForumAttachmentBlock(:final items):
       return 'att:${items.map((e) => '${e.name}|${e.size}|${e.href}').join('¦')}';
   }

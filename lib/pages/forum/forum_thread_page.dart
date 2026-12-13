@@ -256,8 +256,12 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
         ];
 
   /// 可跳的楼号（只含当前可见楼层，升序）—— 跳楼层弹层的数据源。
-  List<int> get _jumpFloors =>
-      (<int>[for (final p in _visiblePosts) p.floor])..sort();
+  /// 无号置顶楼（[ForumPost.floor] = 0）不进列表：0 不是能跳的楼。
+  List<int> get _jumpFloors => (<int>[
+        for (final p in _visiblePosts)
+          if (p.floor > 0) p.floor,
+      ])
+        ..sort();
 
   /// 首次载入是否完成（[ForumThreadPage.initialPage] 可以不是 1，
   /// 标题 / 楼层列表的初始化按「第一次成功载入」判定，不按页码 1）。
@@ -358,12 +362,16 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
     super.dispose();
   }
 
-  /// 首载成功后写元数据 + 一条进度基线（当前页第一个楼）。
+  /// 首载成功后写元数据 + 一条进度基线（当前页第一个**有号**的楼）。
   ///
   /// 恢复入口跳过基线：保存的楼层还没定位成功，不能被当前页第一楼覆盖。
+  /// 无号置顶楼（floor 0）不能当基线，否则书架会显示「读到 0 楼」。
   void _recordBaseline(forum_models.ForumThreadPage data) {
     final store = ForumTrackStore.instance;
-    final first = data.posts.isNotEmpty ? data.posts.first : null;
+    final first = data.posts.isEmpty
+        ? null
+        : data.posts.firstWhere((p) => p.floor > 0,
+            orElse: () => data.posts.first);
     store.updateMeta(
       tid: widget.tid,
       title: data.title,
@@ -415,7 +423,9 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
       } else if (settleProgress && data.posts.isNotEmpty) {
         // 翻页：列表清空重载后视口回到新页第一楼，主动补记一次（滚动不起来就没有
         // _updateReadingPage 的机会）。恢复入口不靠这条路径。
-        final p = data.posts.first;
+        // 站点每页都把无号置顶楼印在页首（floor 0），跳过它取第一个有号的楼。
+        final p = data.posts.firstWhere((e) => e.floor > 0,
+            orElse: () => data.posts.first);
         _lastProgress = (pid: p.pid, floor: p.floor, page: data.page);
         ForumTrackStore.instance.recordRead(
           tid: widget.tid,
@@ -564,12 +574,13 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
   /// 「发表回复」——第二步正好撞上写操作被截回原生的 bug（0.1.37 实测），
   /// 流程死在那里。现在一步到位：落在表单页就能打字。
   /// 页码按「本楼所在的站点页」传，与连读多页后回复旧页楼层的口径一致。
-  /// 标题给「回复 N#」：网页里立刻看得出回的是哪一楼。
+  /// 标题给「回复 N#」：网页里立刻看得出回的是哪一楼；无号置顶楼（floor 0）
+  /// 没有号可给，回退成「回复本帖」。
   void _openWeb(ForumPost post) {
     _openReplyForm(
       pid: post.pid,
       page: _postPage[post.pid] ?? _page,
-      title: '回复 ${post.floor}#',
+      title: post.floor > 0 ? '回复 ${post.floor}#' : '回复本帖',
     );
   }
 
@@ -694,12 +705,15 @@ class _ForumThreadPageState extends State<ForumThreadPage> {
     if (top == null) return;
     final page = _postPage[top.pid];
     if (page == null) return;
+    // 视口压在无号置顶楼（floor 0）上时沿用上一次的楼号，别把「读到 0 楼」写进书架
+    final progressFloor =
+        top.floor > 0 ? top.floor : (_lastProgress?.floor ?? 0);
     final last = (pid: top.pid, floor: top.floor, page: page);
     _lastProgress = last;
     ForumTrackStore.instance.recordRead(
       tid: widget.tid,
       pid: last.pid,
-      floor: last.floor,
+      floor: progressFloor,
       page: last.page,
       totalPages: _totalPages,
       // 恢复入口首帧还没定位，别用页顶把保存进度提前覆盖掉。

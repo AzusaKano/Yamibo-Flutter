@@ -276,6 +276,7 @@ ForumPost _postWithBlocks(ForumPost p, List<ForumBlock> blocks) => ForumPost(
       author: p.author,
       authorUid: p.authorUid,
       time: p.time,
+      isPinned: p.isPinned,
       blocks: blocks,
       images: p.images,
       comments: p.comments,
@@ -295,7 +296,20 @@ String _until(String html, int from, List<RegExp> anchors) {
 
 ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? tocOut}) {
   // 楼层号：`1<sup>#</sup>`
-  final floor = int.tryParse(_first(block, RegExp(r'(\d+)\s*<sup>#</sup>')) ?? '');
+  var floor = int.tryParse(_first(block, RegExp(r'(\d+)\s*<sup>#</sup>')) ?? '');
+  // 置顶回复没有 `<sup>#</sup>`：头部印的是
+  // `<img src="…/img/settop.png" class="vm"> 来自 5#`；也有站点自己没给号的 `来自 #`。
+  // 以前这里直接 return null，整楼（正文 + 折叠 + 回复可见占位）全丢。
+  var isPinned = false;
+  if (floor == null) {
+    final topM =
+        RegExp(r'settop\.png[^>]*>\s*来自\s*(\d*)\s*#').firstMatch(block);
+    if (topM != null) {
+      // 有号就用站点给的号，没号记 0（= 无楼号置顶楼，渲染与进度侧都不当楼层看）
+      floor = int.tryParse(topM.group(1) ?? '') ?? 0;
+      isPinned = true;
+    }
+  }
   if (floor == null) return null;
 
   // 作者链接：站内相对地址（`home.php?…`）与绝对地址（`https://…/home.php?…`）
@@ -393,6 +407,7 @@ ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? 
     author: stripTags(authorM?.group(2) ?? ''),
     authorUid: authorM?.group(1) ?? '',
     time: time,
+    isPinned: isPinned,
     blocks: blocks,
     images: images,
     comments: comments,
@@ -487,6 +502,37 @@ String stripTags(String input) {
       .trim();
 }
 
+/// 代码块内容 → 一行一条（0.1.61）。
+///
+/// 站点把每行包一个 `<li>`、行内换行仍是 `<br>`；这里**不清行首缩进**（那是代码的
+/// 一部分），只清行尾空白，并砍掉首尾空行。标签一律按空串删（不像 [stripTags] 折成
+/// 空格），否则 `<li>` 里的 `<font>` 之类会凭空多出空格。实体照常解。
+List<String> _codeLines(String html) {
+  final items = _codeLineRe.allMatches(html).map((m) => m.group(1)!).toList();
+  final chunks = items.isEmpty ? <String>[html] : items;
+  final out = <String>[];
+  for (final chunk in chunks) {
+    final text = decodeEntities(chunk
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'<[^>]*>'), ''));
+    // 站点在每行 `<li>` 末尾还留一个 `<br>`：那是这一行的收尾，不是空行
+    final parts = text.split('\n');
+    while (parts.isNotEmpty && parts.last.trim().isEmpty) {
+      parts.removeLast();
+    }
+    for (final line in parts) {
+      out.add(line.replaceFirst(RegExp(r'[ \t]+$'), ''));
+    }
+  }
+  while (out.isNotEmpty && out.first.trim().isEmpty) {
+    out.removeAt(0);
+  }
+  while (out.isNotEmpty && out.last.trim().isEmpty) {
+    out.removeLast();
+  }
+  return out;
+}
+
 /// 剥站点反采集干扰码（Discuz jammer，真机乱码实证 2026-11-15）：
 /// 开干扰码的版块（貼圖區/文學區这类）会在正文**每个换行处**追加一段随机串，
 /// 两种形状随机二选一——`<font class="jammer">随机串</font>` 与
@@ -529,13 +575,38 @@ final _attachStartRe =
     RegExp(r'<ul[^>]*\bclass="[^"]*post_attlist[^"]*"[^>]*>', caseSensitive: false);
 
 /// 折叠块：起点 / 标题 / 内容 / 收尾「收起」。
-final _collapseStartRe = RegExp(r'<div class="showcollapse_box">', caseSensitive: false);
-final _collapseTitleRe =
-    RegExp(r'<div class="showcollapse_title"[^>]*>([\s\S]*?)</div>', caseSensitive: false);
-final _collapseContentRe =
-    RegExp(r'^\s*<div class="showcollapse_content">', caseSensitive: false);
-final _collapseGatherRe =
-    RegExp(r'<div class="showcollapse_gather"[^>]*>[\s\S]*?</div>', caseSensitive: false);
+///
+/// class 一律「串里含有即算」：站点的展开态是
+/// `<div class="showcollapse_box showcollapse_active">`（CSS 里
+/// `.showcollapse_content { display: none }`、`…active > .showcollapse_content
+/// { display: block }`），写死 `class="showcollapse_box"` 会把**默认展开的折叠块
+/// 整块漏成散段落**（连标题和「收起」一起掉进正文）。
+final _collapseStartRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\bshowcollapse_box\b[^"]*"[^>]*>',
+    caseSensitive: false);
+final _collapseTitleRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\bshowcollapse_title\b[^"]*"[^>]*>([\s\S]*?)</div>',
+    caseSensitive: false);
+final _collapseContentRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\bshowcollapse_content\b[^"]*"[^>]*>',
+    caseSensitive: false);
+final _collapseGatherRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\bshowcollapse_gather\b[^"]*"[^>]*>[\s\S]*?</div>',
+    caseSensitive: false);
+
+/// 回复可见占位：站点 `div.locked`，内容只是一句提示 + 「回复 / 登录」链接。
+/// `\b` 保证 `unlocked` 这类 class 不会误命中。
+final _lockedStartRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\blocked\b[^"]*"[^>]*>',
+    caseSensitive: false);
+
+/// 代码块：站点 `div.blockcode`（`[code]` 的渲染），里面是
+/// `<div id="code_xxx"><ol><li>…</li></ol></div>` + `<em>复制代码</em>` 按钮。
+final _codeStartRe = RegExp(
+    r'<div[^>]*\bclass="[^"]*\bblockcode\b[^"]*"[^>]*>',
+    caseSensitive: false);
+final _codeLineRe =
+    RegExp(r'<li[^>]*>([\s\S]*?)</li>', caseSensitive: false);
 
 /// 分割线 / 正文图标签。
 final _hrRe = RegExp(r'<hr\b[^>]*>', caseSensitive: false);
@@ -561,7 +632,7 @@ final _inlineTagRe = RegExp(
 bool _isSiteAsset(String url) => url.contains('/static/image/');
 
 /// 块级锚点种类。
-enum _BlockKind { attachment, collapse, quote, image, divider }
+enum _BlockKind { attachment, collapse, code, quote, locked, image, divider }
 
 /// 一次块级扫描命中的锚点：[start] / [end] 是 bodyHtml 里的绝对下标。
 class _BlockAnchor {
@@ -571,6 +642,7 @@ class _BlockAnchor {
     this.end, {
     this.html = '',
     this.title = '',
+    this.expandedByDefault = true,
     this.image,
   });
 
@@ -578,9 +650,12 @@ class _BlockAnchor {
   final int start;
   final int end;
 
-  /// 附件列表 HTML / 折叠块内容 HTML。
+  /// 附件列表 HTML / 折叠块内容 HTML / 回复可见占位的提示 HTML。
   final String html;
   final String title;
+
+  /// 折叠块：站点默认是否展开（box 上有没有 `showcollapse_active`）。
+  final bool expandedByDefault;
   final ForumImageBlock? image;
 }
 
@@ -597,6 +672,7 @@ class _StyleFrame {
 ///
 /// 引用块沿用 0.1.22 口径：嵌套引用按深度配对、内层拍平进外层文本，不递归、不丢字。
 /// 0.1.35 新增块：正文图（原位）、分割线、折叠块（可递归）、附件列表。
+/// 0.1.61 新增块：回复可见占位（`div.locked`）；折叠块带站点默认收展位。
 List<ForumBlock> parseForumBlocks(String html) =>
     _parseBlocks(html, depth: 0, seenImages: <String>{});
 
@@ -626,12 +702,24 @@ List<ForumBlock> _parseBlocks(
       case _BlockKind.collapse:
         blocks.add(ForumCollapseBlock(
           title: a.title,
+          expandedByDefault: a.expandedByDefault,
           blocks: _parseBlocks(
             a.html,
             depth: depth + 1,
             seenImages: seenImages,
           ),
         ));
+      case _BlockKind.locked:
+        blocks.add(ForumLockedBlock(
+          text: stripTags(a.html),
+          actionUrl: absolute(decodeEntities(_first(
+                a.html,
+                RegExp(r'''<a\s[^>]*?href="([^"]+)"''', caseSensitive: false),
+              ) ??
+              '')),
+        ));
+      case _BlockKind.code:
+        blocks.add(ForumCodeBlock(lines: _codeLines(a.html)));
       case _BlockKind.quote:
         final quote = _parseQuote(html.substring(a.start, a.end));
         if (quote != null) blocks.add(ForumQuoteBlock(quote));
@@ -646,7 +734,7 @@ List<ForumBlock> _parseBlocks(
   return blocks;
 }
 
-/// 找 [from] 之后最近的一个块级锚点（同起点按「附件 > 折叠 > 引用 > 图 > 分割线」）。
+/// 找 [from] 之后最近的一个块级锚点（同起点按「附件 > 折叠 > 代码 > 引用 > 回复可见 > 图 > 分割线」）。
 /// 图片去重只看 [seenImages] 不写入——本轮没被选中的图下一轮还要能命中。
 _BlockAnchor? _nextAnchor(String html, int from, Set<String> seenImages) {
   _BlockAnchor? best;
@@ -668,6 +756,8 @@ _BlockAnchor? _nextAnchor(String html, int from, Set<String> seenImages) {
   final cm = _collapseStartRe.firstMatch(html.substring(from));
   if (cm != null) {
     final start = from + cm.start;
+    // 站点默认展开的块带 `showcollapse_active`（CSS 口径），收起态没有这个词
+    final expanded = cm.group(0)!.contains('showcollapse_active');
     var bodyStart = from + cm.end;
     final titleM = _collapseTitleRe.firstMatch(html.substring(bodyStart));
     if (titleM != null) {
@@ -685,9 +775,23 @@ _BlockAnchor? _nextAnchor(String html, int from, Set<String> seenImages) {
           final boxClose = RegExp(r'^\s*</div>').firstMatch(html.substring(end));
           if (boxClose != null) end += boxClose.end;
           take(_BlockAnchor(_BlockKind.collapse, start, end,
-              html: content, title: title));
+              html: content,
+              title: title,
+              expandedByDefault: expanded));
         }
       }
+    }
+  }
+
+  // 2.5) 代码块（`div.blockcode`）：整块摘出，不再让行文和「复制代码」按钮漏进正文
+  final km = _codeStartRe.firstMatch(html.substring(from));
+  if (km != null) {
+    final start = from + km.start;
+    final contentBegin = from + km.end;
+    final contentEnd = _matchingDivEnd(html, contentBegin);
+    if (contentEnd != null) {
+      take(_BlockAnchor(_BlockKind.code, start, contentEnd + 6,
+          html: html.substring(contentBegin, contentEnd)));
     }
   }
 
@@ -716,6 +820,19 @@ _BlockAnchor? _nextAnchor(String html, int from, Set<String> seenImages) {
       }
     }
     if (qEnd != null) take(_BlockAnchor(_BlockKind.quote, qStart, qEnd));
+  }
+
+  // 3.5) 回复可见占位（`div.locked`）：站点只下发一句提示 + 解锁链接。
+  // 单独立块，别让「<用户名>，如果您要查看…请回复」混进普通段落。
+  final lm = _lockedStartRe.firstMatch(html.substring(from));
+  if (lm != null) {
+    final start = from + lm.start;
+    final contentBegin = from + lm.end;
+    final contentEnd = _matchingDivEnd(html, contentBegin);
+    if (contentEnd != null) {
+      take(_BlockAnchor(_BlockKind.locked, start, contentEnd + 6,
+          html: html.substring(contentBegin, contentEnd)));
+    }
   }
 
   // 4) 正文图（排除表情 smilieid；同 URL 去重；包图取 a.orange 的原图地址）

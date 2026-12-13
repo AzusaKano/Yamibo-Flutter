@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../data/forum/forum_models.dart';
 import '../../pressable.dart';
@@ -7,6 +8,7 @@ import '../../theme.dart';
 import '../../theme/forum_color.dart';
 import '../../tokens.dart';
 import '../glyph.dart';
+import '../toast.dart';
 import 'forum_image.dart' show YmForumImage;
 
 /// 次要件（引用 / 折叠标题 / 附件 / 图注）按与正文的比例跟随基准换算：
@@ -16,7 +18,7 @@ double _scaled(double base, double unit) => base * unit / YmFont.body15;
 /// 楼层正文块流（0.1.35 · 第十期从 F-04 楼层卡里拆出的可复用件）。
 ///
 /// 按 [ForumPost.blocks] 顺序铺：段落（内联样式 + 链接 + 剧透遮罩）、引用、
-/// 分割线、原位图、折叠块（可递归）、附件行。
+/// 分割线、原位图、折叠块（可递归）、附件行、回复可见占位、代码块。
 ///
 /// 链接 / 引用头用 `TextSpan` + `TapGestureRecognizer`（**不用 WidgetSpan**：
 /// 长链接文本要能跨行折行，WidgetSpan 折不了）；唯一例外是内联表情图
@@ -169,6 +171,18 @@ class _YmForumBodyState extends State<YmForumBody> {
               onOpenLink: widget.onOpenLink,
             ),
           );
+        case final ForumLockedBlock locked:
+          gap();
+          children.add(
+            _LockedBox(
+              block: locked,
+              base: _base,
+              onOpenLink: widget.onOpenLink,
+            ),
+          );
+        case final ForumCodeBlock code:
+          gap();
+          children.add(_CodeBox(block: code, base: _base));
       }
     }
     return children;
@@ -379,7 +393,9 @@ class _Divider extends StatelessWidget {
   }
 }
 
-/// 折叠块（站点 `showcollapse_box`）：默认**展开**，标题一行 small12·w700 可点收起。
+/// 折叠块（站点 `showcollapse_box`）：标题一行 small12·w700 可点收起。
+/// 初始收展**跟站点**（`showcollapse_active` = 展开，没有就不展开），
+/// 读者点过之后以本件内部状态为准。
 /// 嵌套层缩进 12px、最多两级。
 class _CollapseView extends StatefulWidget {
   const _CollapseView({
@@ -412,8 +428,8 @@ class _CollapseView extends StatefulWidget {
 }
 
 class _CollapseViewState extends State<_CollapseView> {
-  /// 默认展开（站点上它是作者分段标记，缺省收起会让读者多一次点击）。
-  bool _expanded = true;
+  /// 初始收展取站点给的那一位（站点没有 active 就是收起），之后归本件。
+  late bool _expanded = widget.block.expandedByDefault;
 
   @override
   Widget build(BuildContext context) {
@@ -648,6 +664,155 @@ class _QuoteBox extends StatelessWidget {
                 color: c.text2,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 回复可见占位（站点 `div.locked`）：fill 底 inner 圆角一行，
+/// 图标 + 固定文案 + 右侧动作字（dim 文字动作档，与引用头同构造）。
+///
+/// **不回显站点原文**：那串前面带的是抓取时登录的账号名
+///（`<登录账号>，如果您要查看本帖隐藏内容请回复`），换号或读离线副本时就会穿帮。
+/// 解锁方式按链接判（`action=reply` = 回帖），判不出来只给中性一句、不给动作。
+class _LockedBox extends StatelessWidget {
+  const _LockedBox({
+    required this.block,
+    required this.base,
+    this.onOpenLink,
+  });
+
+  final ForumLockedBlock block;
+
+  /// 正文基准：文案按它等比换算。
+  final double base;
+  final void Function(String href)? onOpenLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    final needsReply = block.needsReply;
+    final needsLogin = !needsReply && block.text.contains('登录');
+    final label = needsReply
+        ? '回复本帖后可见'
+        : (needsLogin ? '登录后可见' : '部分内容需满足条件后可见');
+    final action = needsReply ? '去回复' : (needsLogin ? '去登录' : '');
+    final canOpen = block.actionUrl.isNotEmpty && onOpenLink != null;
+
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        // 站点的锁 / 回复入口用工程自有图标，不取模板里的网络图
+        YmGlyph(
+          kind: needsReply ? YmGlyphKind.reply : YmGlyphKind.person,
+          size: 16,
+          color: c.text3,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: _scaled(base, YmFont.small12),
+              color: c.text2,
+            ),
+          ),
+        ),
+        if (action.isNotEmpty && canOpen)
+          Text(
+            '$action ›',
+            style: TextStyle(
+              fontSize: _scaled(base, YmFont.small12),
+              fontWeight: FontWeight.w700,
+              color: c.brand,
+            ),
+          ),
+      ],
+    );
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.fill,
+        borderRadius: BorderRadius.circular(YmRadius.inner),
+      ),
+      child: canOpen
+          ? YmPressable(
+              kind: YmPressKind.dim,
+              dimOpacity: 0.6,
+              radius: BorderRadius.circular(YmRadius.chip),
+              onTap: () => onOpenLink!(block.actionUrl),
+              child: row,
+            )
+          : row,
+    );
+  }
+}
+
+/// 代码块（站点 `div.blockcode` / `[code]`）：fill 底 inner 圆角，等宽字，
+/// 长行不折、横向滚动；右下角「复制代码」= 真复制（站点那枚 `<em>` 按钮就是这个用途）。
+///
+/// 不做语法高亮：站点自己也只是等宽 + 底色。行首缩进原样保留（解析侧没 trim 左侧）。
+class _CodeBox extends StatelessWidget {
+  const _CodeBox({required this.block, required this.base});
+
+  final ForumCodeBlock block;
+
+  /// 正文基准：代码字号按它等比换算。
+  final double base;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = YmScope.of(context).colors;
+    final style = TextStyle(
+      fontSize: _scaled(base, YmFont.small12),
+      height: 1.55,
+      color: c.text2,
+      fontFamily: 'monospace',
+      fontFamilyFallback: const ['Menlo', 'Consolas', 'Roboto Mono'],
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 8),
+      decoration: BoxDecoration(
+        color: c.fill,
+        borderRadius: BorderRadius.circular(YmRadius.inner),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            // 空格不能折：代码的行宽就是内容宽度
+            child: Text(block.text, style: style, softWrap: false),
+          ),
+          if (block.lines.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: YmPressable(
+                kind: YmPressKind.dim,
+                dimOpacity: 0.6,
+                radius: BorderRadius.circular(YmRadius.chip),
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: block.text));
+                  if (!context.mounted) return;
+                  showYmToast(context, '代码已复制');
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    '复制代码',
+                    style: TextStyle(
+                      fontSize: _scaled(base, YmFont.small12),
+                      fontWeight: FontWeight.w700,
+                      color: c.brand,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

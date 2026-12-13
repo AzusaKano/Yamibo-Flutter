@@ -394,12 +394,58 @@ class ForumImageBlock extends ForumBlock {
 }
 
 /// 折叠块（站点 `showcollapse_box`）：标题 + 可递归的子块。
-/// 渲染默认展开（站点上它是作者分段标记），点标题可收起。
+///
+/// 默认收展**跟站点**（0.1.61 起）：站点把口径写在模板 CSS 里——
+/// `.showcollapse_content { display: none }`、
+/// `.showcollapse_active > .showcollapse_content { display: block }`，
+/// 也就是说 box 上带 `showcollapse_active` 的是展开态，不带的默认收起。
+/// 解析时把这一位存下来，渲染按它初始化（[expandedByDefault]）。
 class ForumCollapseBlock extends ForumBlock {
-  const ForumCollapseBlock({required this.title, this.blocks = const <ForumBlock>[]});
+  const ForumCollapseBlock({
+    required this.title,
+    this.blocks = const <ForumBlock>[],
+    this.expandedByDefault = true,
+  });
 
   final String title;
   final List<ForumBlock> blocks;
+
+  /// 站点默认展开 = true。手工构造（测试 / 旧调用点）不传按展开处理——
+  /// 缺省收起会让读者多点一次，只在站点明确收起时才收起。
+  final bool expandedByDefault;
+}
+
+/// 回复可见占位（站点 `div.locked`）。
+///
+/// `[hide]` 包住的内容没回帖站点根本不下发，正文里只有一句
+/// 「<用户名>，如果您要查看本帖隐藏内容请<b>回复</b>」。不把它当块时这句
+/// 会混进普通段落（还带着抓取时的账号名），所以单独成块。
+class ForumLockedBlock extends ForumBlock {
+  const ForumLockedBlock({this.text = '', this.actionUrl = ''});
+
+  /// 站点原文（**含抓取时登录的账号名**，只留档，渲染不回显——换号或读缓存会穿帮）。
+  final String text;
+
+  /// 句尾「回复 / 登录」链接的绝对地址；空 = 不可点。
+  final String actionUrl;
+
+  /// 解锁方式是回帖（否则是登录这类条件）。
+  bool get needsReply => actionUrl.contains('action=reply');
+}
+
+/// 代码块（站点 `div.blockcode`，即 `[code]`）。
+///
+/// 站点把每行包一个 `<li>`、行内换行仍是 `<br>`，末尾还有一枚 `<em>复制代码</em>`
+/// 按钮（不进模型）。行首缩进是代码的一部分，原样保留；内容一律按纯文本处理——
+/// `[hide]` 这类方括号原样显示，不再走 BBCode 或内联样式栈。
+class ForumCodeBlock extends ForumBlock {
+  const ForumCodeBlock({this.lines = const <String>[]});
+
+  /// 一行一条（已解实体、只清行尾空白）。
+  final List<String> lines;
+
+  /// 拼回整段（复制到剪贴板用）。
+  String get text => lines.join('\n');
 }
 
 /// 附件列表（站点 `ul.post_attlist`，基线 1 处：578436）。
@@ -426,6 +472,7 @@ class ForumPost {
     this.author = '',
     this.authorUid = '',
     this.time = '',
+    this.isPinned = false,
     this.blocks = const <ForumBlock>[],
     this.images = const <String>[],
     this.comments = const <ForumComment>[],
@@ -434,9 +481,19 @@ class ForumPost {
   });
 
   final String pid;
+
+  /// 站点楼号。**0 = 无楼号**（只出现在置顶回复里：站点印「来自 #」没给号），
+  /// 渲染与阅读进度都不当楼层看（`isPinned` 为真、卡片不印「来自 N#」）。
   final int floor;
   final String author;
   final String authorUid;
+
+  /// 置顶回复（站点把某一楼提到首楼之后，头部印的是
+  /// `<img settop.png> 来自 5#`，或者 `来自 #` —— 后者 [floor] 为 0）。
+  ///
+  /// 有号的置顶楼 [floor] 仍是站点原楼号，所以列表顺序会像
+  /// `1, 5, 2, 3, …`——楼层号不再严格递增，消费方按 [isPinned] 认。
+  final bool isPinned;
 
   /// 站点原文时间（如 `2025-5-21 22:33`）。
   final String time;

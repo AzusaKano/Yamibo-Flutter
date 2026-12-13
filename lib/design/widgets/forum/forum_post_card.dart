@@ -139,14 +139,46 @@ class YmForumPostCard extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                '${post.floor}#',
-                style: TextStyle(
-                  fontSize: YmFont.small12,
-                  fontWeight: FontWeight.w700,
-                  color: c.text3,
+              // 置顶回复：站点把它提到首楼之后，头部印「置顶 / 来自 5#」而不是楼层号；
+              // 楼层号本身仍是原楼号，所以这里两段一起给，读者不会以为列表乱序。
+              // 站点没给楼号的置顶楼（`来自 #`，floor 记 0）只印「置顶」，不编号。
+              if (post.isPinned) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: c.brandTint,
+                    borderRadius: BorderRadius.circular(YmRadius.chip),
+                  ),
+                  child: Text(
+                    '置顶',
+                    style: TextStyle(
+                      fontSize: YmFont.micro11,
+                      fontWeight: FontWeight.w700,
+                      color: c.tint2Text,
+                    ),
+                  ),
                 ),
-              ),
+                if (post.floor > 0) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '来自 ${post.floor}#',
+                    style: TextStyle(
+                      fontSize: YmFont.small12,
+                      fontWeight: FontWeight.w700,
+                      color: c.text3,
+                    ),
+                  ),
+                ],
+              ] else
+                Text(
+                  '${post.floor}#',
+                  style: TextStyle(
+                    fontSize: YmFont.small12,
+                    fontWeight: FontWeight.w700,
+                    color: c.text3,
+                  ),
+                ),
             ],
           ),
           if (post.blocks.isNotEmpty) ...[
