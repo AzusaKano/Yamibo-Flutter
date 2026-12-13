@@ -295,6 +295,8 @@ String _until(String html, int from, List<RegExp> anchors) {
 }
 
 ForumPost? _parseFloor(String block, {required String pid, List<ForumTocEntry>? tocOut}) {
+  // 楼层正文里可能夹着 `<script>`：先整段剥掉，免得脚本源码混进正文、评论与图片排查
+  block = stripScripts(block);
   // 楼层号：`1<sup>#</sup>`
   var floor = int.tryParse(_first(block, RegExp(r'(\d+)\s*<sup>#</sup>')) ?? '');
   // 置顶回复没有 `<sup>#</sup>`：头部印的是
@@ -497,9 +499,27 @@ String decodeEntities(String input) {
 
 /// 标签内文本 → 一行纯文本（换行折空格）。
 String stripTags(String input) {
-  return decodeEntities(input.replaceAll(RegExp(r'<[^>]*>'), ' '))
+  return decodeEntities(stripScripts(input).replaceAll(RegExp(r'<[^>]*>'), ' '))
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+}
+
+/// 剥掉 `<script>` / `<style>` 整段（含其中的源码）。
+///
+/// 站点会往楼层正文里插脚本——首楼常见
+/// `<script type="text/javascript">replyreload += ',' + <pid>;</script>`
+/// （回帖后重载页面用）。浏览器只执行不显示，解析器若只剥标签，
+/// 脚本源码会变成正文段落露在帖子开头。
+String stripScripts(String html) {
+  return html
+      .replaceAll(
+        RegExp(r'<script[\s\S]*?</script\s*>', caseSensitive: false),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'<style[\s\S]*?</style\s*>', caseSensitive: false),
+        '',
+      );
 }
 
 /// 代码块内容 → 一行一条（0.1.61）。
